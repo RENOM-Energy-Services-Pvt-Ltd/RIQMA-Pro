@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/activity_log_service.dart';
 import '../services/audit_manager.dart';
+import '../utils/canonical_schema.dart';
 import '../widgets/audit_card_widget.dart';
 import 'audit/add_new_nc_screen.dart';
 import 'audit_search_screen.dart';
@@ -517,7 +518,8 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
           );
 
           if (downloadUrl != null) {
-            taskData['closure_photo'] = downloadUrl;
+            taskData['closure_photos'] = <String>[downloadUrl];
+            taskData.remove('closure_photo');
             taskData.remove('closure_photo_local_path');
             completedCount++;
             AuditManager.instance.saveAnswer(taskId, taskData);
@@ -863,6 +865,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
             }
 
             // Add NC to batch
+            final closurePhotos = CanonicalSchema.readClosurePhotos(taskData);
             final ncDocRef = FirebaseFirestore.instance.collection('ncs').doc();
             batch.set(ncDocRef, {
               'audit_ref': auditDocRef.id,
@@ -871,19 +874,27 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
               'turbine_id': widget.turbineName,
               'category': categoryName,
               'sub_category': subCategoryName,
-              'checkpoint_title': checkpointTitle,
-              'problem_description': (taskData['observation'] as String?) ?? '',
-              'nc_status': isCorrected ? 'Closed' : 'open',
-              'severity': taskData['sub_status'] ?? 'MCF',
-              'evidence_photo_url': evidencePhotoUrl,
+              'checkpoint': checkpointTitle,
+              'observation': (taskData['observation'] as String?) ?? '',
+              'status': isCorrected ? 'closed' : 'open',
+              'closure_status': isCorrected ? 'approved' : 'open',
+              'is_closed': isCorrected,
+              'is_corrected': isCorrected,
+              'severity': CanonicalSchema.readSeverity(taskData).isNotEmpty
+                  ? CanonicalSchema.readSeverity(taskData)
+                  : 'MCF',
+              'photos': evidencePhotoUrl.isNotEmpty
+                  ? <String>[evidencePhotoUrl]
+                  : <String>[],
               'auditor_id': auditorId,
               'auditor_name': auditorName,
+              'audit_date': FieldValue.serverTimestamp(),
               'created_at': FieldValue.serverTimestamp(),
               'is_custom_nc': taskData['is_custom_nc'] == true,
               // Include OSC details for Closed NCs
               if (isCorrected) ...{
-                'closure_remark': (taskData['closure_remark'] as String?) ?? '',
-                'closure_photo_url': (taskData['closure_photo'] as String?) ?? '',
+                'closure_remark': CanonicalSchema.readClosureRemark(taskData),
+                if (closurePhotos.isNotEmpty) 'closure_photos': closurePhotos,
                 'closure_date': FieldValue.serverTimestamp(),
               }
             });

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../screens/audit_details_screen.dart';
+import '../utils/canonical_schema.dart';
 
 class HomeTab extends StatelessWidget {
   final String? assignedState;
@@ -684,16 +685,12 @@ class HomeTab extends StatelessWidget {
             }
           }
 
-          // 2. Closure / OSC Photo
-          final closurePhoto = task['closure_photo']?.toString().trim() ?? '';
-          if (closurePhoto.isNotEmpty && !photoList.contains(closurePhoto)) {
-            photoList.add(closurePhoto);
+          // 2. Closure / OSC & Evidence Photos (canonical + legacy)
+          for (final url in CanonicalSchema.readClosurePhotos(task)) {
+            if (!photoList.contains(url)) photoList.add(url);
           }
-
-          // 3. Evidence photo URL
-          final evidenceUrl = task['evidence_photo_url']?.toString().trim() ?? '';
-          if (evidenceUrl.isNotEmpty && !photoList.contains(evidenceUrl)) {
-            photoList.add(evidenceUrl);
+          for (final url in CanonicalSchema.readAuditPhotos(task)) {
+            if (!photoList.contains(url)) photoList.add(url);
           }
 
           task['taskId'] = entry.key;
@@ -731,13 +728,15 @@ class HomeTab extends StatelessWidget {
   }
 
   Widget _buildNcPointItem(BuildContext context, Map<String, dynamic> nc, int index) {
-    final question = (nc['question'] ?? nc['title'] ?? 'Non-Conformance Item').toString();
-    final subCategory = (nc['sub_category_name'] ?? nc['main_category_name'] ?? '').toString();
-    final observation = (nc['observation'] ?? '').toString().trim();
+    final question = CanonicalSchema.readCheckpoint(nc).isNotEmpty
+        ? CanonicalSchema.readCheckpoint(nc)
+        : 'Non-Conformance Item';
+    final subCategory = CanonicalSchema.readSubCategory(nc);
+    final observation = CanonicalSchema.readObservation(nc);
     final remarks = (nc['remarks'] ?? '').toString().trim();
     final photos = (nc['collected_photos'] as List<String>?) ?? [];
     final isCorrected = nc['is_corrected'] == true;
-    final closureRemark = (nc['closure_remark'] ?? '').toString().trim();
+    final closureRemark = CanonicalSchema.readClosureRemark(nc);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -902,8 +901,8 @@ class HomeTab extends StatelessWidget {
                   Expanded(
                     child: Text(
                       closureRemark.isNotEmpty
-                          ? 'Resolved on-the-spot: $closureRemark'
-                          : 'Resolved on-the-spot',
+                          ? 'Closure During Audit: $closureRemark'
+                          : 'Closure During Audit',
                       style: TextStyle(
                         fontSize: 12,
                         color: Colors.green.shade800,

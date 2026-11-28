@@ -12,6 +12,7 @@ import 'package:provider/provider.dart';
 
 import '../../providers/app_settings_provider.dart';
 import '../../services/audit_manager.dart';
+import '../../utils/canonical_schema.dart';
 
 Future<ImageSource?> _selectPhotoSource(BuildContext ctx) async {
   final appSettings = Provider.of<AppSettingsProvider>(ctx, listen: false);
@@ -130,7 +131,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       text: (data['observation'] as String?) ?? '',
     );
     _closureRemarkController = TextEditingController(
-      text: (data['closure_remark'] as String?) ?? '',
+      text: CanonicalSchema.readClosureRemark(data),
     );
 
     _selectedReference = (data['reference_name'] as String?) ??
@@ -157,7 +158,9 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
     if (data['is_corrected'] == true) {
       _isCorrected = true;
     }
-    _closurePhotoPath = (data['closure_photo_local_path'] as String?) ?? (data['closure_photo'] as String?);
+    final existingClosurePhotos = CanonicalSchema.readClosurePhotos(data);
+    _closurePhotoPath = (data['closure_photo_local_path'] as String?) ??
+        (existingClosurePhotos.isNotEmpty ? existingClosurePhotos.first : null);
 
     _fetchReferences();
     _fetchRootCauses();
@@ -685,7 +688,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       dataToSave['closure_remark'] = _closureRemarkController.text.trim();
       if (_closurePhotoPath != null) {
         if (_closurePhotoPath!.startsWith('http')) {
-          dataToSave['closure_photo'] = _closurePhotoPath;
+          dataToSave['closure_photos'] = <String>[_closurePhotoPath!];
         } else {
           dataToSave['closure_photo_local_path'] = _closurePhotoPath;
         }
@@ -931,7 +934,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                                   if (_isCorrected) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       const SnackBar(
-                                        content: Text('This NC has an On-Site Correction and remains "Not OK".'),
+                                        content: Text('This NC has a Closure During Audit and remains "Not OK".'),
                                         duration: Duration(seconds: 2),
                                         backgroundColor: Colors.orange,
                                       ),
@@ -1008,7 +1011,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                                   if (_isCorrected) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       const SnackBar(
-                                        content: Text('This NC has an On-Site Correction and remains "Not OK".'),
+                                        content: Text('This NC has a Closure During Audit and remains "Not OK".'),
                                         duration: Duration(seconds: 2),
                                         backgroundColor: Colors.orange,
                                       ),
@@ -1327,7 +1330,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Text(
-                                  _isCorrected ? 'Deviation Corrected On-Spot' : 'Fix Deviation Now?',
+                                  _isCorrected ? 'Closure During Audit' : 'Fix Deviation Now?',
                                   style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.bold,

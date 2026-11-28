@@ -14,6 +14,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/app_settings_provider.dart';
 import '../services/audit_manager.dart';
+import '../utils/canonical_schema.dart';
 import 'audit_search_screen.dart';
 
 Future<ImageSource?> _selectPhotoSource(BuildContext ctx) async {
@@ -944,8 +945,8 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Html(
-                  data: (widget.taskData['title_html']?.toString().isNotEmpty == true) 
-                      ? widget.taskData['title_html'] as String? 
+                  data: (widget.taskData['title_html']?.toString().isNotEmpty == true)
+                      ? widget.taskData['title_html'] as String?
                       : (widget.taskData['title'] as String? ?? 'No Title'),
                   style: {
                     'body': Style(
@@ -959,21 +960,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                   },
                 ),
                 const SizedBox(height: 12),
-                Html(
-                  data: (widget.taskData['description_html']?.toString().isNotEmpty == true) 
-                      ? widget.taskData['description_html'] as String? 
-                      : (widget.taskData['description'] as String? ?? ''),
-                  style: {
-                    'body': Style(
-                      fontSize: FontSize(13.0),
-                      color: Colors.grey.shade700,
-                      fontFamily: 'Outfit',
-                      margin: Margins.zero,
-                      padding: HtmlPaddings.zero,
-                      lineHeight: const LineHeight(1.5),
-                    ),
-                  },
-                ),
+                ..._buildQuestionDetailsBody(context),
               ],
             ),
           ),
@@ -1000,7 +987,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                           if (widget.initialAnswer['is_corrected'] == true) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                content: Text('This task has an On-Site Correction and remains "Not OK".'),
+                                content: Text('This task has a Closure During Audit and remains "Not OK".'),
                                 duration: Duration(seconds: 2),
                                 backgroundColor: Colors.orange,
                               ),
@@ -1071,7 +1058,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                           if (widget.initialAnswer['is_corrected'] == true) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                content: Text('This task has an On-Site Correction and remains "Not OK".'),
+                                content: Text('This task has a Closure During Audit and remains "Not OK".'),
                                 duration: Duration(seconds: 2),
                                 backgroundColor: Colors.orange,
                               ),
@@ -1322,7 +1309,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                       Expanded(
                         child: Text(
                           widget.initialAnswer['is_corrected'] == true 
-                              ? 'Deviation Corrected On-Spot' 
+                              ? 'Closure During Audit' 
                               : 'Fix Deviation Now?',
                           style: TextStyle(
                             fontSize: 16, 
@@ -1367,6 +1354,154 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
              const SizedBox(height: 20),
           ],
           const SizedBox(height: 80),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildQuestionDetailsBody(BuildContext context) {
+    final okayValues = widget.taskData['okay_values']?.toString().trim() ?? '';
+    final notOkayValues = widget.taskData['not_okay_values']?.toString().trim() ?? '';
+    final hasStructuredValues = okayValues.isNotEmpty || notOkayValues.isNotEmpty;
+
+    final rawSeverity = widget.taskData['default_severity'];
+    var aobs = '';
+    var mcf = '';
+    var cf = '';
+    if (rawSeverity is Map) {
+      aobs = rawSeverity['aobs']?.toString().trim() ?? '';
+      mcf = rawSeverity['mcf']?.toString().trim() ?? '';
+      cf = rawSeverity['cf']?.toString().trim() ?? '';
+    }
+    final hasDefaultSeverity = aobs.isNotEmpty || mcf.isNotEmpty || cf.isNotEmpty;
+
+    final widgets = <Widget>[];
+
+    if (hasStructuredValues) {
+      if (okayValues.isNotEmpty) {
+        widgets.add(_buildValueSection(
+          context: context,
+          label: 'Okay Values',
+          value: okayValues,
+          accentColor: const Color(0xFF2E7D32),
+          icon: Icons.check_circle_outline,
+        ));
+      }
+      if (okayValues.isNotEmpty && notOkayValues.isNotEmpty) {
+        widgets.add(const SizedBox(height: 10));
+      }
+      if (notOkayValues.isNotEmpty) {
+        widgets.add(_buildValueSection(
+          context: context,
+          label: 'Not Okay Values',
+          value: notOkayValues,
+          accentColor: const Color(0xFFC62828),
+          icon: Icons.cancel_outlined,
+        ));
+      }
+    } else {
+      widgets.add(
+        Html(
+          data: (widget.taskData['description_html']?.toString().isNotEmpty == true)
+              ? widget.taskData['description_html'] as String?
+              : (widget.taskData['description'] as String? ?? ''),
+          style: {
+            'body': Style(
+              fontSize: FontSize(13.0),
+              color: Colors.grey.shade700,
+              fontFamily: 'Outfit',
+              margin: Margins.zero,
+              padding: HtmlPaddings.zero,
+              lineHeight: const LineHeight(1.5),
+            ),
+          },
+        ),
+      );
+    }
+
+    if (hasDefaultSeverity) {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final mutedColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
+      String fmt(String v) => v.isNotEmpty ? v : '-';
+
+      widgets
+        ..add(const SizedBox(height: 12))
+        ..add(
+          Align(
+            alignment: Alignment.centerRight,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.05)
+                    : Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: Theme.of(context).dividerColor.withValues(alpha: 0.2),
+                ),
+              ),
+              child: Text(
+                'Default Severity:  Aobs: ${fmt(aobs)}  •  MCF: ${fmt(mcf)}  •  CF: ${fmt(cf)}',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: mutedColor,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+        );
+    }
+
+    return widgets;
+  }
+
+  Widget _buildValueSection({
+    required BuildContext context,
+    required String label,
+    required String value,
+    required Color accentColor,
+    required IconData icon,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: accentColor.withValues(alpha: isDark ? 0.12 : 0.06),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: accentColor.withValues(alpha: isDark ? 0.35 : 0.25),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: accentColor),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: accentColor,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 13,
+              color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.85),
+              height: 1.45,
+            ),
+          ),
         ],
       ),
     );
@@ -1611,8 +1746,14 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
   }
 
   void _showCorrectionDialog() {
-    final remarkController = TextEditingController(text: widget.initialAnswer['closure_remark'] as String?);
-    var currentPhotoUrl = widget.initialAnswer['closure_photo'] as String?;
+    final remarkController = TextEditingController(
+      text: CanonicalSchema.readClosureRemark(widget.initialAnswer),
+    );
+    final existingClosurePhotos =
+        CanonicalSchema.readClosurePhotos(widget.initialAnswer);
+    var currentPhotoUrl = existingClosurePhotos.isNotEmpty
+        ? existingClosurePhotos.first
+        : null;
     var selectedRootCause = widget.initialAnswer['root_cause'] as String?;
     // Local path for preview before upload if needed, though we upload on save
     XFile? pickedImage;
@@ -1764,7 +1905,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                   if (localPath != null) {
                     // Save local path (will be uploaded at final submission)
                     widget.onAnswerChanged('closure_photo_local_path', localPath);
-                    widget.onAnswerChanged('closure_photo', localPath); // For preview
+                    widget.onAnswerChanged('closure_photos', <String>[localPath]); // For preview
                     widget.onAnswerChanged('closure_remark', remarkController.text);
                     if (selectedRootCause != null) {
                       widget.onAnswerChanged('root_cause', selectedRootCause);

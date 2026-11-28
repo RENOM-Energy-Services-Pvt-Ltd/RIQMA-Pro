@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../utils/canonical_schema.dart';
+
 class AuditDetailsScreen extends StatelessWidget {
   final Map<String, dynamic> auditData;
   final String siteName;
@@ -345,7 +347,7 @@ class AuditDetailsScreen extends StatelessWidget {
                   const Icon(Icons.auto_awesome, color: Colors.green, size: 20),
                   const SizedBox(width: 8),
                   const Text(
-                    'On-the-Spot Correction',
+                    'Closure During Audit',
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
                       color: Colors.green,
@@ -376,13 +378,19 @@ class AuditDetailsScreen extends StatelessWidget {
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
               Text(
-                (taskData['closure_remark'] as String?) ?? 'No remark provided.',
+                CanonicalSchema.readClosureRemark(taskData).isNotEmpty
+                    ? CanonicalSchema.readClosureRemark(taskData)
+                    : 'No remark provided.',
                 style: const TextStyle(fontWeight: FontWeight.w500),
               ),
-              if (taskData['closure_photo'] != null) ...[
+              if (CanonicalSchema.readClosurePhotos(taskData).isNotEmpty) ...[
                 const SizedBox(height: 12),
                 GestureDetector(
-                  onTap: () => _showPhotoViewer(context, [taskData['closure_photo'] as String], 0),
+                  onTap: () => _showPhotoViewer(
+                    context,
+                    CanonicalSchema.readClosurePhotos(taskData),
+                    0,
+                  ),
                   child: Container(
                     width: 120,
                     height: 120,
@@ -393,7 +401,7 @@ class AuditDetailsScreen extends StatelessWidget {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(8),
                       child: Image.network(
-                        taskData['closure_photo'] as String,
+                        CanonicalSchema.readClosurePhotos(taskData).first,
                         fit: BoxFit.cover,
                       ),
                     ),

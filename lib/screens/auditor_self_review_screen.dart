@@ -173,7 +173,7 @@ class AuditorSelfReviewScreen extends StatelessWidget {
                           children: [
                             _buildSummaryPill('NOT CONFORM', notOkCount, const Color(0xFF991B1B)), // Deep crimson
                             const SizedBox(width: 12),
-                            _buildSummaryPill('OSC (CORRECTED)', correctedCount, Colors.teal), 
+                            _buildSummaryPill('CLOSURE DURING AUDIT', correctedCount, Colors.teal), 
                           ],
                         ),
                         const SizedBox(height: 12),
@@ -207,7 +207,7 @@ class AuditorSelfReviewScreen extends StatelessWidget {
                             Icon(Icons.check_circle, size: 16, color: Colors.green.shade700),
                             const SizedBox(width: 6),
                             Text(
-                              '$correctedCount corrected on-spot',
+                              '$correctedCount closure during audit',
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
@@ -568,7 +568,7 @@ class AuditorSelfReviewScreen extends StatelessWidget {
                           Icon(Icons.auto_awesome, size: 10, color: Colors.green.shade700), // OSC icon
                           const SizedBox(width: 4),
                           Text(
-                            'OSC - RESOLVED',
+                            'CLOSURE DURING AUDIT',
                             style: TextStyle(
                               fontSize: 9,
                               fontWeight: FontWeight.bold,
