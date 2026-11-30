@@ -60,18 +60,15 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             ### RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - **Canonical Data Schema Integration**:
-              * Unified canonical schema between mobile and web dashboard
-              * Standardized audit and deviation data structures
-            - **Closure During Audit Standardized**:
-              * Upgraded "On-Site Correction (OSC)" to "Closure During Audit"
-              * Multi-photo proof and canonical closure remarks support
-            - **Reference Sanitization & Pre-Submission Gate**:
-              * Resolved reference handling preventing placeholder or corrupted reference strings
-              * Zero-photo-loss strict verification gate during final audit upload
-            - **Dashboard & Activity Enhancements**:
-              * Added current Financial Year (FY) approved audits and expandable NC points view
-              * Enhanced auditor self-review workflow and audit detail inspections
+            - **Modernized Login Experience**:
+              * Added wind farm background image with soft teal/grey gradient overlay
+              * Added fully working Forgot Password flow (Firebase password reset)
+              * Added floating labels, prefix icons, crisp borders, and teal focus rings
+              * Matched Login button to RENOM primary teal with SemiBold label and press/loading animations
+              * Added current app version badge on the login screen
+            - **Audit Category & Sub-Category Improvements**:
+              * Removed extra empty bottom space from category and sub-category cards (`mainAxisExtent: 152`)
+              * Added Saved Custom NCs list button on sub-category cards matching main categories
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

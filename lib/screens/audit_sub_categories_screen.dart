@@ -223,7 +223,7 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
                 crossAxisCount: 2,
                 crossAxisSpacing: 16,
                 mainAxisSpacing: 16,
-                childAspectRatio: 1.02,
+                mainAxisExtent: 152,
               ),
               itemCount: 4,
               itemBuilder: (context, index) => const AuditCardSkeleton(),
@@ -247,7 +247,7 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
                 crossAxisCount: 2,
                 crossAxisSpacing: 16,
                 mainAxisSpacing: 16,
-                childAspectRatio: 0.90, // Spacious for card height with Add New NC button
+                mainAxisExtent: 152,
               ),
               itemCount: _subCategories.length,
               itemBuilder: (context, index) {
@@ -285,6 +285,9 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
                     ).then((_) => _recalculateStatsFromLocal());
                   },
                   onAddNewNc: () => _openAddNewNcForSubCat(doc),
+                  onViewCustomNcs: _customNcsForSubCat(doc.id, categoryName).isEmpty
+                      ? null
+                      : () => _showCustomNcListForSubCat(doc),
                 );
               },
             ),
@@ -386,6 +389,96 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
         _subCategoryStats[subCatId] = _computeStatsFromTaskIds(subCatId, subCatName, taskIds, allAnswers);
       }
     });
+  }
+
+  List<MapEntry<String, Map<String, dynamic>>> _customNcsForSubCat(String subCatId, String subCatName) {
+    final result = <MapEntry<String, Map<String, dynamic>>>[];
+    AuditManager.instance.getAllAnswers().forEach((key, value) {
+      if (value is Map && value['is_custom_nc'] == true) {
+        final isForSubCat = value['sub_category_id'] == subCatId ||
+            (value['sub_category_name'] == subCatName && value['main_category_id'] == widget.mainCategoryRef.id);
+        if (isForSubCat) {
+          result.add(MapEntry(key, Map<String, dynamic>.from(value)));
+        }
+      }
+    });
+    return result;
+  }
+
+  /// Shows a horizontal list of saved custom NCs for this sub-category; tap to open/edit.
+  void _showCustomNcListForSubCat(QueryDocumentSnapshot subDoc) {
+    final data = subDoc.data() as Map<String, dynamic>;
+    final subCatName = (data['name'] as String?) ?? 'Unknown';
+    final items = _customNcsForSubCat(subDoc.id, subCatName);
+
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Custom NCs - $subCatName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 84,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final e = items[i];
+                    final title = (e.value['question'] ?? e.value['title'] ?? 'NC').toString();
+                    final status = (e.value['status'] ?? 'Pending').toString();
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        Navigator.pop(sheetCtx);
+                        Navigator.push<bool>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => AddNewNcScreen(
+                              mainCategoryName: widget.parentCategoryName,
+                              mainCategoryRef: widget.mainCategoryRef,
+                              initialSubCategoryName: subCatName,
+                              initialSubCategoryRef: subDoc.reference,
+                              turbineModelRef: widget.turbineModelRef,
+                              turbineId: widget.turbineId,
+                              draftId: widget.draftId,
+                              initialTaskId: e.key,
+                              initialData: e.value,
+                            ),
+                          ),
+                        ).then((_) => _recalculateStatsFromLocal());
+                      },
+                      child: Container(
+                        width: 160,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                            const Spacer(),
+                            Text(status, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: status == 'Not OK' ? Colors.red : Colors.teal)),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openAddNewNcForSubCat(QueryDocumentSnapshot subDoc) async {

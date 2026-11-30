@@ -1038,6 +1038,23 @@ class HomeTab extends StatelessWidget {
   }
 }
 
+final Map<String, String> _turbineNameCache = {};
+
+Future<String> _resolveTurbineName(String raw) async {
+  if (!RegExp(r'^[A-Za-z0-9]{20}$').hasMatch(raw)) return raw;
+  if (_turbineNameCache.containsKey(raw)) return _turbineNameCache[raw]!;
+  try {
+    final doc = await FirebaseFirestore.instance.collection('turbinename').doc(raw).get();
+    final d = doc.data();
+    final name = (d?['turbine_name'] ?? d?['name'] ?? d?['turbine_id'])?.toString();
+    if (name != null && name.isNotEmpty) {
+      _turbineNameCache[raw] = name;
+      return name;
+    }
+  } catch (_) {}
+  return raw;
+}
+
 class _ExpandableAuditCard extends StatefulWidget {
   final QueryDocumentSnapshot doc;
   final String site;
@@ -1113,11 +1130,15 @@ class _ExpandableAuditCardState extends State<_ExpandableAuditCard> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          '${widget.site} - ${widget.turbine}',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
+                        FutureBuilder<String>(
+                          future: _resolveTurbineName(widget.turbine),
+                          initialData: widget.turbine,
+                          builder: (context, snap) => Text(
+                            '${widget.site} - ${snap.data ?? widget.turbine}',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 3),

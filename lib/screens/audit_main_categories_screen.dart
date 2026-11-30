@@ -1224,7 +1224,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
           crossAxisCount: 2,
           crossAxisSpacing: 16,
           mainAxisSpacing: 16,
-          childAspectRatio: 1.3,
+          mainAxisExtent: 152,
         ),
         itemCount: 6,
         itemBuilder: (context, index) => const AuditCardSkeleton(),
@@ -1249,12 +1249,12 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
     final uniqueDraftId = '${widget.planId ?? "unplanned"}_${widget.turbineId}';
 
     return GridView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
-        childAspectRatio: 0.90, // Spacious for 2-line category titles & Add New NC button
+        crossAxisSpacing: 10,
+        mainAxisSpacing: 10,
+        mainAxisExtent: 152,
       ),
       itemCount: _categories.length,
       itemBuilder: (context, index) {
@@ -1291,6 +1291,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
             ).then((_) => _recalculateStatsFromLocal());
           },
           onAddNewNc: () => _openAddNewNcModal(doc),
+          onViewCustomNcs: _customNcsFor(doc.id).isEmpty ? null : () => _showCustomNcList(doc),
         );
       },
     );
@@ -1419,6 +1420,92 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         _categoryStats[entry.key] = _computeStatsFromTaskIds(entry.key, entry.value, allAnswers);
       }
     });
+  }
+
+  List<MapEntry<String, Map<String, dynamic>>> _customNcsFor(String categoryId) {
+    final result = <MapEntry<String, Map<String, dynamic>>>[];
+    AuditManager.instance.getAllAnswers().forEach((key, value) {
+      if (value is Map && value['is_custom_nc'] == true && value['main_category_id'] == categoryId) {
+        result.add(MapEntry(key, Map<String, dynamic>.from(value)));
+      }
+    });
+    return result;
+  }
+
+  /// Shows a horizontal list of saved custom NCs for the category; tap to open/edit.
+  void _showCustomNcList(QueryDocumentSnapshot mainCategoryDoc) {
+    final items = _customNcsFor(mainCategoryDoc.id);
+    final uniqueDraftId = '${widget.planId ?? "unplanned"}_${widget.turbineId}';
+    final mainCategoryName = ((mainCategoryDoc.data() as Map<String, dynamic>)['name'] as String?) ?? 'Unknown';
+
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Custom NCs - $mainCategoryName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 84,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: items.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final e = items[i];
+                    final title = (e.value['question'] ?? e.value['title'] ?? 'NC').toString();
+                    final sub = (e.value['sub_category_name'] ?? '').toString();
+                    final status = (e.value['status'] ?? 'Pending').toString();
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        Navigator.pop(sheetCtx);
+                        Navigator.push<bool>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => AddNewNcScreen(
+                              mainCategoryName: mainCategoryName,
+                              mainCategoryRef: mainCategoryDoc.reference,
+                              turbineModelRef: widget.turbineModelRef,
+                              turbineId: widget.turbineId,
+                              draftId: uniqueDraftId,
+                              initialTaskId: e.key,
+                              initialData: e.value,
+                            ),
+                          ),
+                        ).then((_) => _recalculateStatsFromLocal());
+                      },
+                      child: Container(
+                        width: 160,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                            if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                            const Spacer(),
+                            Text(status, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: status == 'Not OK' ? Colors.red : Colors.teal)),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   /// Opens the full-page "Add New NC" screen directly for a specific main category.

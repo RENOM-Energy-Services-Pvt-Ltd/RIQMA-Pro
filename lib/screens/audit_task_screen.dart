@@ -148,6 +148,24 @@ class FastPageScrollPhysics extends PageScrollPhysics {
   }
 }
 
+class _DotTexturePainter extends CustomPainter {
+  final Color color;
+  _DotTexturePainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    for (double y = 3; y < size.height; y += 6) {
+      for (double x = 3; x < size.width; x += 6) {
+        canvas.drawCircle(Offset(x, y), 0.7, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DotTexturePainter old) => old.color != color;
+}
+
 class AuditTaskScreen extends StatefulWidget {
   final String subCategoryName;
   final DocumentReference subCategoryRef;
@@ -935,7 +953,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     final photos = List<String>.from((widget.initialAnswer['photos'] as List<dynamic>?) ?? []);
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(20.0),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -959,22 +977,27 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                     ),
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
                 ..._buildQuestionDetailsBody(context),
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 10),
 
           _buildElectricCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Status',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1A237E)),
-                ),
-                const SizedBox(height: 12),
+                _sectionTag('Status'),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                  children: [
                 Row(
                   children: [
                     Expanded(
@@ -1073,8 +1096,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                   ],
                 ),
                 if (status == 'Not OK') ...[
-                  const SizedBox(height: 16),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Row(
                     children: [
                       Expanded(
@@ -1112,10 +1134,13 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                     ],
                   ),
                 ],
+                  ],
+                  ),
+                ),
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 10),
 
           // Card C: Photos
           _buildElectricCard(
@@ -1125,10 +1150,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'Photos',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF1A237E)),
-                    ),
+                    _sectionTag('Photos'),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
@@ -1142,7 +1164,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 8),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
@@ -1248,18 +1270,15 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 10),
 
           // Card D: Notes
           _buildElectricCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Notes',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1A237E)),
-                ),
-                const SizedBox(height: 12),
+                _sectionTag('Notes'),
+                const SizedBox(height: 6),
                 _buildModernTextField(
                   controller: _observationController,
                   label: 'Observation',
@@ -1287,7 +1306,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 10),
 
           // Deviation Corrected Button (Visible if Not OK or already corrected)
           if (status == 'Not OK' || widget.initialAnswer['is_corrected'] == true) ...[
@@ -1295,33 +1314,36 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                   Row(
-                    children: [
-                      Icon(
-                        widget.initialAnswer['is_corrected'] == true 
-                            ? Icons.check_circle 
-                            : Icons.build_circle, 
-                        color: widget.initialAnswer['is_corrected'] == true 
-                            ? Colors.green 
-                            : Colors.orange,
+                   Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: (widget.initialAnswer['is_corrected'] == true ? Colors.green : Colors.orange).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          widget.initialAnswer['is_corrected'] == true 
-                              ? 'Closure During Audit' 
-                              : 'Fix Deviation Now?',
-                          style: TextStyle(
-                            fontSize: 16, 
-                            fontWeight: FontWeight.bold,
-                            color: widget.initialAnswer['is_corrected'] == true 
-                                ? Colors.green[800] 
-                                : Colors.orange[900],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            widget.initialAnswer['is_corrected'] == true ? Icons.check_circle : Icons.build_circle,
+                            size: 14,
+                            color: widget.initialAnswer['is_corrected'] == true ? Colors.green : Colors.orange,
                           ),
-                        ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Closure During Audit',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: widget.initialAnswer['is_corrected'] == true ? Colors.green[800] : Colors.orange[900],
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                   ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                    if (widget.initialAnswer['is_corrected'] == true) ...[
                      const SizedBox(height: 12),
                      Text(
@@ -1346,12 +1368,12 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                        padding: const EdgeInsets.symmetric(vertical: 12),
                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                      ),
-                     child: Text(widget.initialAnswer['is_corrected'] == true ? 'Edit Correction' : 'Record On-Spot Correction'),
+                     child: Text(widget.initialAnswer['is_corrected'] == true ? 'Edit Closure' : 'Add Closure'),
                    ),
                 ],
               ),
              ),
-             const SizedBox(height: 20),
+             const SizedBox(height: 10),
           ],
           const SizedBox(height: 80),
         ],
@@ -1507,6 +1529,23 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     );
   }
 
+  Widget _sectionTag(String text) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1A237E).withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          text,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF1A237E)),
+        ),
+      ),
+    );
+  }
+
   Widget _buildElectricCard({required Widget child}) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
@@ -1528,7 +1567,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
         border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.1), width: 1),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(20.0),
+        padding: const EdgeInsets.all(12.0),
         child: child,
       ),
     );
@@ -1641,44 +1680,42 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
   }) {
     final button = InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: EdgeInsets.symmetric(vertical: compact ? 8 : 12),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: EdgeInsets.symmetric(vertical: compact ? 5 : 7),
         decoration: BoxDecoration(
-          color: isSelected ? color : Theme.of(context).cardColor,
+          color: isSelected ? color : Colors.white,
           border: Border.all(
-            color: isSelected ? color : Theme.of(context).dividerColor.withValues(alpha: 0.1), 
-            width: isSelected ? 2 : 1,
+            color: isSelected ? color : const Color(0xFFCBD5E1),
+            width: 1,
           ),
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: isSelected ? [
-            BoxShadow(
-              color: color.withValues(alpha: 0.3),
-              blurRadius: 8,
-              offset: const Offset(0, 4),
-            )
-          ] : null,
+          borderRadius: BorderRadius.circular(10),
         ),
-        child: Column(
-          children: [
-            Icon(
-              icon,
-              color: isSelected ? Colors.white : Colors.grey[500],
-              size: compact ? 18 : 24,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              label,
-              style: TextStyle(
-                color: isSelected ? Colors.white : Theme.of(context).colorScheme.onSurfaceVariant,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                fontSize: compact ? 11 : 13,
-                fontFamily: 'Outfit',
-                letterSpacing: 0.5,
+        child: CustomPaint(
+          painter: _DotTexturePainter(
+            isSelected ? Colors.white.withValues(alpha: 0.18) : const Color(0xFF94A3B8).withValues(alpha: 0.28),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                color: isSelected ? Colors.white : Colors.grey[600],
+                size: compact ? 14 : 16,
               ),
-            ),
-          ],
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  color: isSelected ? Colors.white : const Color(0xFF334155),
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                  fontSize: compact ? 11 : 12,
+                  fontFamily: 'Outfit',
+                  letterSpacing: 0.4,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

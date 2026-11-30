@@ -2,10 +2,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../services/activity_log_service.dart';
 import '../services/renom_auth_service.dart';
-
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -15,10 +15,40 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  static const Color _primaryTeal = Color(0xFF0BA1AC);
+  static const Color _borderSlate = Color(0xFFCBD5E1);
+
   final TextEditingController _usernameController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   bool _isLoading = false;
   bool _isObscure = true;
+  bool _isButtonPressed = false;
+  bool _isButtonHovered = false;
+  String _appVersion = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    try {
+      final packageInfo = await PackageInfo.fromPlatform();
+      if (mounted) {
+        setState(() {
+          _appVersion = 'v${packageInfo.version}';
+        });
+      }
+    } catch (_) {
+      // Ignore version fetch errors
+    }
+  }
+
+  String _resolveEmail(String usernameOrEmail) {
+    final trimmed = usernameOrEmail.trim();
+    return trimmed.contains('@') ? trimmed : '$trimmed@renom.com';
+  }
 
   Future<void> _login() async {
     final username = _usernameController.text.trim();
@@ -36,7 +66,7 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      final email = username.contains('@') ? username : '$username@renom.com';
+      final email = _resolveEmail(username);
 
       // 1. Primary: Authenticate with Firebase Authentication
       await FirebaseAuth.instance.signInWithEmailAndPassword(
@@ -62,7 +92,7 @@ class _LoginScreenState extends State<LoginScreen> {
       );
     } on FirebaseAuthException catch (firebaseErr) {
       // 2. Fallback to Renom Server Portal Authentication
-      bool renomSuccess = false;
+      var renomSuccess = false;
       try {
         final user = await RenomAuthService.instance.login(
           username: username,
@@ -77,7 +107,7 @@ class _LoginScreenState extends State<LoginScreen> {
       } catch (_) {}
 
       if (!renomSuccess && mounted) {
-        String msg = 'Incorrect username or password.';
+        var msg = 'Incorrect username or password.';
         if (firebaseErr.code == 'user-not-found') {
           msg = 'User not found. Please check your username.';
         } else if (firebaseErr.code == 'wrong-password' || firebaseErr.code == 'invalid-credential') {
@@ -113,6 +143,222 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _showForgotPasswordDialog() async {
+    final resetController = TextEditingController(
+      text: _usernameController.text.trim(),
+    );
+    var isSending = false;
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !isSending,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final isDark = Theme.of(context).brightness == Brightness.dark;
+
+            Future<void> sendResetLink() async {
+              final input = resetController.text.trim();
+              if (input.isEmpty) {
+                setDialogState(() {
+                  errorText = 'Please enter your username or email.';
+                });
+                return;
+              }
+
+              setDialogState(() {
+                isSending = true;
+                errorText = null;
+              });
+
+              try {
+                final email = _resolveEmail(input);
+                await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+
+                try {
+                  await ActivityLogService.instance.logActivity(
+                    actionType: 'PASSWORD_RESET',
+                    description: 'Password reset email requested for $email',
+                    metadata: {'email': email},
+                  );
+                } catch (_) {}
+
+                if (dialogContext.mounted) {
+                  Navigator.of(dialogContext).pop();
+                }
+                if (mounted) {
+                  ScaffoldMessenger.of(this.context).showSnackBar(
+                    SnackBar(
+                      content: Text('Password reset link sent to $email'),
+                      backgroundColor: _primaryTeal,
+                    ),
+                  );
+                }
+              } on FirebaseAuthException catch (e) {
+                var msg = 'Failed to send reset link. Please try again.';
+                if (e.code == 'user-not-found') {
+                  msg = 'No account found with this username/email.';
+                } else if (e.code == 'invalid-email') {
+                  msg = 'Please enter a valid username or email address.';
+                } else if (e.code == 'too-many-requests') {
+                  msg = 'Too many requests. Please wait and try again.';
+                } else if (e.message != null && e.message!.isNotEmpty) {
+                  msg = e.message!;
+                }
+                if (dialogContext.mounted) {
+                  setDialogState(() {
+                    errorText = msg;
+                    isSending = false;
+                  });
+                }
+              } catch (e) {
+                if (dialogContext.mounted) {
+                  setDialogState(() {
+                    errorText = 'Error: ${e.toString().replaceAll('Exception: ', '')}';
+                    isSending = false;
+                  });
+                }
+              }
+            }
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              title: const Row(
+                children: [
+                  Icon(Icons.lock_reset, color: _primaryTeal),
+                  SizedBox(width: 10),
+                  Text(
+                    'Reset Password',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Enter your username or registered email address to receive a password reset link.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? Colors.white70 : const Color(0xFF475569),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: resetController,
+                    enabled: !isSending,
+                    keyboardType: TextInputType.emailAddress,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => isSending ? null : sendResetLink(),
+                    decoration: _buildInputDecoration(
+                      label: 'Username or Email',
+                      prefixIcon: Icons.person_outline,
+                      isDark: isDark,
+                    ).copyWith(errorText: errorText),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSending ? null : () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: isSending ? null : sendResetLink,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _primaryTeal,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  child: isSending
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Text(
+                          'Send Reset Link',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    resetController.dispose();
+  }
+
+  InputDecoration _buildInputDecoration({
+    required String label,
+    required IconData prefixIcon,
+    required bool isDark,
+    Widget? suffixIcon,
+  }) {
+    final baseBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: BorderSide(
+        color: isDark ? Colors.white24 : _borderSlate,
+        width: 1.0,
+      ),
+    );
+
+    return InputDecoration(
+      labelText: label,
+      floatingLabelBehavior: FloatingLabelBehavior.auto,
+      floatingLabelStyle: const TextStyle(
+        color: _primaryTeal,
+        fontWeight: FontWeight.w600,
+      ),
+      prefixIcon: Icon(
+        prefixIcon,
+        color: isDark ? Colors.white70 : const Color(0xFF64748B),
+        size: 20,
+      ),
+      suffixIcon: suffixIcon,
+      filled: true,
+      fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
+      border: baseBorder,
+      enabledBorder: baseBorder,
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(
+          color: _primaryTeal,
+          width: 2.0,
+        ),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(
+          color: Colors.red.shade400,
+          width: 1.2,
+        ),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(
+          color: Colors.red.shade600,
+          width: 2.0,
+        ),
+      ),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 16,
+        vertical: 15,
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _usernameController.dispose();
@@ -123,7 +369,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
@@ -133,119 +379,265 @@ class _LoginScreenState extends State<LoginScreen> {
         systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
       ),
       child: Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Card(
-            elevation: 4,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Background image
+            Image.asset(
+              'assets/images/LogonImage.jpg',
+              fit: BoxFit.cover,
             ),
-            color: Theme.of(context).cardColor,
-            child: Padding(
-              padding: const EdgeInsets.all(32.0),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                   Center(
-                    child: SvgPicture.asset(
-                      'assets/images/renom_logo.svg',
-                      height: 50,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Quality Lead Login',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 32),
-                  TextField(
-                    controller: _usernameController,
-                    decoration: InputDecoration(
-                      labelText: 'Username',
-                      filled: true,
-                      fillColor: isDark ? Colors.black26 : Colors.grey[100],
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide.none,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 14,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                    TextField(
-                    controller: _passwordController,
-                    obscureText: _isObscure,
-                    decoration: InputDecoration(
-                      labelText: 'Password',
-                      filled: true,
-                      fillColor: isDark ? Colors.black26 : Colors.grey[100],
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide.none,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 14,
-                      ),
-                      suffixIcon: IconButton(
-                        icon: Icon(_isObscure ? Icons.visibility_off : Icons.visibility),
-                        onPressed: () {
-                          setState(() {
-                            _isObscure = !_isObscure;
-                          });
-                        },
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 32),
-                  SizedBox(
-                    height: 48,
-                    child: ElevatedButton(
-                      onPressed: _isLoading ? null : _login,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF00897B),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        elevation: 0,
-                      ),
-                      child: _isLoading
-                          ? const SizedBox(
-                              height: 24,
-                              width: 24,
-                              child: CircularProgressIndicator(
-                                color: Colors.white,
-                                strokeWidth: 2,
-                              ),
-                            )
-                          : const Text(
-                              'Login',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                    ),
-                  ),
-                ],
+            // Soft teal/grey gradient overlay for modern balanced contrast
+            Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: isDark
+                      ? [
+                          const Color(0xFF0F172A).withValues(alpha: 0.82),
+                          const Color(0xFF0BA1AC).withValues(alpha: 0.35),
+                          const Color(0xFF0F172A).withValues(alpha: 0.88),
+                        ]
+                      : [
+                          const Color(0xFF0BA1AC).withValues(alpha: 0.25),
+                          const Color(0xFFF1F5F9).withValues(alpha: 0.65),
+                          const Color(0xFFE2E8F0).withValues(alpha: 0.78),
+                        ],
+                ),
               ),
             ),
-          ),
+            // Centered login card
+            SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 32.0),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Card(
+                          elevation: 10,
+                          shadowColor: Colors.black.withValues(alpha: 0.16),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            side: BorderSide(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : Colors.white.withValues(alpha: 0.8),
+                              width: 1,
+                            ),
+                          ),
+                          color: isDark
+                              ? const Color(0xFF1E293B).withValues(alpha: 0.94)
+                              : Colors.white.withValues(alpha: 0.95),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 28.0,
+                              vertical: 32.0,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Center(
+                                  child: SvgPicture.asset(
+                                    'assets/images/renom_logo.svg',
+                                    height: 52,
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                Text(
+                                  'Enter your credentials to continue',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w500,
+                                    color: isDark
+                                        ? Colors.white70
+                                        : const Color(0xFF475569),
+                                  ),
+                                ),
+                                const SizedBox(height: 28),
+                                TextField(
+                                  controller: _usernameController,
+                                  textInputAction: TextInputAction.next,
+                                  decoration: _buildInputDecoration(
+                                    label: 'Username',
+                                    prefixIcon: Icons.person_outline,
+                                    isDark: isDark,
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                TextField(
+                                  controller: _passwordController,
+                                  obscureText: _isObscure,
+                                  textInputAction: TextInputAction.done,
+                                  onSubmitted: (_) => _isLoading ? null : _login(),
+                                  decoration: _buildInputDecoration(
+                                    label: 'Password',
+                                    prefixIcon: Icons.lock_outline,
+                                    isDark: isDark,
+                                    suffixIcon: IconButton(
+                                      icon: Icon(
+                                        _isObscure
+                                            ? Icons.visibility_off_outlined
+                                            : Icons.visibility_outlined,
+                                        color: isDark
+                                            ? Colors.white70
+                                            : const Color(0xFF64748B),
+                                        size: 20,
+                                      ),
+                                      onPressed: () {
+                                        setState(() {
+                                          _isObscure = !_isObscure;
+                                        });
+                                      },
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                    onPressed: _isLoading ? null : _showForgotPasswordDialog,
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: _primaryTeal,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: const Text(
+                                      'Forgot Password?',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 20),
+                                MouseRegion(
+                                  onEnter: (_) => setState(() => _isButtonHovered = true),
+                                  onExit: (_) => setState(() => _isButtonHovered = false),
+                                  child: Listener(
+                                    onPointerDown: (_) {
+                                      if (!_isLoading) {
+                                        setState(() => _isButtonPressed = true);
+                                      }
+                                    },
+                                    onPointerUp: (_) {
+                                      if (_isButtonPressed) {
+                                        setState(() => _isButtonPressed = false);
+                                      }
+                                    },
+                                    onPointerCancel: (_) {
+                                      if (_isButtonPressed) {
+                                        setState(() => _isButtonPressed = false);
+                                      }
+                                    },
+                                    child: AnimatedScale(
+                                      scale: _isButtonPressed
+                                          ? 0.97
+                                          : (_isButtonHovered && !_isLoading ? 1.015 : 1.0),
+                                      duration: const Duration(milliseconds: 140),
+                                      curve: Curves.easeOutCubic,
+                                      child: AnimatedContainer(
+                                        duration: const Duration(milliseconds: 200),
+                                        height: 50,
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(10),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: _primaryTeal.withValues(
+                                                alpha: _isButtonHovered && !_isLoading ? 0.38 : 0.22,
+                                              ),
+                                              blurRadius: _isButtonHovered && !_isLoading ? 14 : 8,
+                                              offset: const Offset(0, 4),
+                                            ),
+                                          ],
+                                        ),
+                                        child: ElevatedButton(
+                                          onPressed: _isLoading ? null : _login,
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: _primaryTeal,
+                                            disabledBackgroundColor:
+                                                _primaryTeal.withValues(alpha: 0.7),
+                                            foregroundColor: Colors.white,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                            elevation: 0,
+                                          ),
+                                          child: AnimatedSwitcher(
+                                            duration: const Duration(milliseconds: 200),
+                                            child: _isLoading
+                                                ? const SizedBox(
+                                                    key: ValueKey('loading'),
+                                                    height: 22,
+                                                    width: 22,
+                                                    child: CircularProgressIndicator(
+                                                      color: Colors.white,
+                                                      strokeWidth: 2.2,
+                                                    ),
+                                                  )
+                                                : const Text(
+                                                    'Login',
+                                                    key: ValueKey('label'),
+                                                    style: TextStyle(
+                                                      fontSize: 16,
+                                                      fontWeight: FontWeight.w600,
+                                                      letterSpacing: 0.3,
+                                                    ),
+                                                  ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (_appVersion.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.black.withValues(alpha: 0.45)
+                                  : Colors.white.withValues(alpha: 0.78),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              'App Version $_appVersion',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: isDark
+                                    ? Colors.white70
+                                    : const Color(0xFF334155),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 }

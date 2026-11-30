@@ -10,6 +10,7 @@ class AuditCard extends StatelessWidget {
   final int pending;
   final VoidCallback onTap;
   final VoidCallback? onAddNewNc;
+  final VoidCallback? onViewCustomNcs;
 
   const AuditCard({
     required this.title,
@@ -19,6 +20,7 @@ class AuditCard extends StatelessWidget {
     required this.pending,
     required this.onTap,
     this.onAddNewNc,
+    this.onViewCustomNcs,
     super.key,
   });
 
@@ -112,7 +114,7 @@ class AuditCard extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const Spacer(),
+                  const SizedBox(height: 8),
                   
                   // Stats Row - Wide rounded boxes
                   Row(
@@ -124,7 +126,7 @@ class AuditCard extends StatelessWidget {
                       Expanded(child: _buildPillStat('P', pending, const Color(0xFFD97706))),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 6),
                   
                   // Progress Bar
                   ClipRRect(
@@ -137,37 +139,55 @@ class AuditCard extends StatelessWidget {
                     ),
                   ),
                   if (onAddNewNc != null) ...[
-                    const SizedBox(height: 8),
-                    InkWell(
-                      onTap: onAddNewNc,
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD32F2F).withValues(alpha: isDark ? 0.2 : 0.08),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: const Color(0xFFD32F2F).withValues(alpha: 0.35),
-                            width: 1.0,
-                          ),
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.add_circle_outline_rounded, size: 13, color: Color(0xFFD32F2F)),
-                            SizedBox(width: 4),
-                            Text(
-                              'Add New NC',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFFD32F2F),
-                                letterSpacing: 0.2,
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        InkWell(
+                          onTap: onAddNewNc,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFD32F2F).withValues(alpha: isDark ? 0.2 : 0.08),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: const Color(0xFFD32F2F).withValues(alpha: 0.35),
+                                width: 1.0,
                               ),
                             ),
-                          ],
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.add_circle_outline_rounded, size: 11, color: Color(0xFFD32F2F)),
+                                SizedBox(width: 3),
+                                Text(
+                                  'Add New NC',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFFD32F2F),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
+                        const Spacer(),
+                        if (onViewCustomNcs != null)
+                          InkWell(
+                            onTap: onViewCustomNcs,
+                            borderRadius: BorderRadius.circular(6),
+                            child: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1A237E).withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: const Color(0xFF1A237E).withValues(alpha: 0.3)),
+                              ),
+                              child: const Icon(Icons.view_list_rounded, size: 14, color: Color(0xFF1A237E)),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ],

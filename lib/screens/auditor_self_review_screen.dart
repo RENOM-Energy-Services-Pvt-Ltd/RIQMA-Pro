@@ -310,15 +310,21 @@ class AuditorSelfReviewScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(48),
                 child: Column(
                   children: [
-                    Icon(Icons.check_circle_outline, size: 64, color: Colors.green.shade400),
+                    Icon(
+                      pendingCount > 0 ? Icons.pending_actions_rounded : Icons.check_circle_outline,
+                      size: 64,
+                      color: pendingCount > 0 ? Colors.orange.shade600 : Colors.green.shade400,
+                    ),
                     const SizedBox(height: 16),
-                    const Text(
-                      'All Clear!',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.black87),
+                    Text(
+                      pendingCount > 0 ? 'Pending' : 'All Clear!',
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.black87),
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'No non-conformances found. Ready to submit.',
+                      pendingCount > 0
+                          ? '$pendingCount tasks are still pending. Complete all to submit.'
+                          : 'No non-conformances found. Ready to submit.',
                       style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
                       textAlign: TextAlign.center,
                     ),

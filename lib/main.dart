@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -52,20 +53,26 @@ Future<void> main() async {
     options: DefaultFirebaseOptions.currentPlatform,
   );
 
-  // 3. Register background message handler (must be before runApp)
-  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+  // 3. Register background message handler (mobile only)
+  if (!kIsWeb) {
+    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+  }
 
-  // 4. Enable Offline Persistence with high cache capacity
-  FirebaseFirestore.instance.settings = const Settings(
-    persistenceEnabled: true,
-    cacheSizeBytes: 100 * 1024 * 1024, // 100 MB for deep offline storage
-  );
+  // 4. Enable Offline Persistence with high cache capacity (mobile only)
+  if (!kIsWeb) {
+    FirebaseFirestore.instance.settings = const Settings(
+      persistenceEnabled: true,
+      cacheSizeBytes: 100 * 1024 * 1024, // 100 MB for deep offline storage
+    );
+  }
 
   // 5. Initialize Renom Auth Session
   await RenomAuthService.instance.init();
 
-  // 6. Clean any stale downloaded update APKs from cache
-  AppUpdateService.instance.cleanOldApks();
+  // 6. Clean any stale downloaded update APKs from cache (mobile only)
+  if (!kIsWeb) {
+    AppUpdateService.instance.cleanOldApks();
+  }
 
   // 7. Run App
   runApp(
