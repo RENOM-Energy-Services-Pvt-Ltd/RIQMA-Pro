@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/activity_log_service.dart';
 import '../services/audit_manager.dart';
+import '../utils/task_model_filter.dart';
 import '../widgets/audit_card_widget.dart';
 import 'audit/add_new_nc_screen.dart';
 import 'audit_search_screen.dart';
@@ -1501,6 +1502,9 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
     final taskIds = <String>[];
     for (final snap in taskSnapshots) {
       for (final doc in snap.docs) {
+        if (!isTaskApplicableToModel(doc.data(), widget.turbineModelRef.id)) {
+          continue;
+        }
         taskIds.add(doc.id);
       }
     }
@@ -1797,6 +1801,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
                             mainCategoryName: task['main_category_name'] as String,
                             mainCategoryRef: task['main_category_ref'] as DocumentReference,
                             initialTaskId: task['id'] as String,
+                            turbineModelRef: widget.turbineModelRef,
                           ),
                         ),
                       ).then((_) => _recalculateStatsFromLocal());
@@ -1906,6 +1911,9 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         for (var taskDoc in tasksQuery.docs) {
           final taskId = taskDoc.id;
           final taskData = taskDoc.data();
+          if (!isTaskApplicableToModel(taskData, widget.turbineModelRef.id)) {
+            continue;
+          }
           final answer = allAnswers[taskId] as Map<String, dynamic>?;
           final status = answer?['status'];
           

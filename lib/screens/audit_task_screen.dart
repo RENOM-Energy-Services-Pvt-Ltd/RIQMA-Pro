@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/app_settings_provider.dart';
 import '../services/audit_manager.dart';
 import '../utils/canonical_schema.dart';
+import '../utils/task_model_filter.dart';
 import 'audit_search_screen.dart';
 
 Future<ImageSource?> _selectPhotoSource(BuildContext ctx) async {
@@ -174,12 +175,14 @@ class AuditTaskScreen extends StatefulWidget {
   final String? initialTaskId;
   final String? turbineId;
   final String? draftId;
+  final DocumentReference? turbineModelRef;
 
   const AuditTaskScreen({
     required this.subCategoryName, required this.subCategoryRef, required this.mainCategoryName, required this.mainCategoryRef, super.key,
     this.initialTaskId,
     this.turbineId,
     this.draftId,
+    this.turbineModelRef,
   });
 
   @override
@@ -662,7 +665,13 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                final tasks = snapshot.data!.docs;
+                final modelId = widget.turbineModelRef?.id ?? '';
+                final tasks = modelId.isEmpty
+                    ? snapshot.data!.docs
+                    : snapshot.data!.docs.where((doc) {
+                        final data = doc.data() as Map<String, dynamic>;
+                        return isTaskApplicableToModel(data, modelId);
+                      }).toList();
                 _totalDocs = tasks.length;
                 
                 // Update local tasks list for validation
