@@ -60,14 +60,10 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             ### RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - **Duplicate Audit Submission Prevention (Critical Fix)**:
-              * Replaced random Firestore auto-IDs with deterministic, idempotent `submission_id` per planned/unplanned audit draft
-              * Added submission re-entrancy locks across Self-Review, Network Stability Check, and Submit flows to prevent double-tap duplicate reports
-              * Added pre-submission Firestore duplicate check with safe "Clear Local Draft" option when a report is already under review or approved
-              * Hardened weak-signal / offline commit handling so queued submissions never prompt duplicate retries
-            - **Complete Local Draft Cleanup**:
-              * Clearing a submitted audit now purges both planned and complementary unplanned local drafts for the same turbine so ghost "Pending Audit" cards cannot trigger duplicate re-submissions
-              * Removed premature random-ID NC creation during mobile upload (aligned with Manager-approval NC sync)
+            - **Stale / De-linked Checklist Fix**:
+              * Enforced local `target_models` / `is_all_models` filtering in `AuditSubCategoriesScreen` legacy stream fallback so de-linked sub-categories never reappear
+              * Added a 2-minute TTL + silent background refresh to `AuditSearchScreen` cache so deleted or de-linked tasks are automatically cleared without restarting the app
+            - **Includes all v1.0.21 Duplicate Audit Prevention fixes** (deterministic submission IDs, double-tap locks, complete local draft cleanup, and offline commit hardening)
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

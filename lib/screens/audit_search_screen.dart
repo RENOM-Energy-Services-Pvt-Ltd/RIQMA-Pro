@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../services/audit_manager.dart';
+import '../utils/task_model_filter.dart';
 import 'audit_task_screen.dart';
 
 /// A searchable task item with all metadata needed for display and navigation.
@@ -63,8 +64,11 @@ class AuditSearchScreen extends StatefulWidget {
 
 class _AuditSearchScreenState extends State<AuditSearchScreen>
     with SingleTickerProviderStateMixin {
-  // Static memory cache of tasks per turbine model to make subsequent opens 0ms instant
+  // Static memory cache of tasks per turbine model with timestamp TTL so
+  // deleted/delinked tasks on Firestore never linger across the session.
   static final Map<String, List<_SearchableTask>> _tasksCache = {};
+  static final Map<String, DateTime> _tasksCacheTimes = {};
+  static const Duration _cacheTtl = Duration(minutes: 2);
 
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
@@ -88,9 +92,11 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
     );
     _fadeAnim = CurvedAnimation(parent: _animController, curve: Curves.easeOut);
 
-    // Fast cache check: If tasks for this turbine model were already fetched in this session,
-    // load immediately with 0 delay and fresh local observations.
+    // Fast cache check: load immediately if warm, and silently refresh in background if stale
     final cached = _tasksCache[widget.turbineModelRef.id];
+    final cachedAt = _tasksCacheTimes[widget.turbineModelRef.id];
+    final isFresh = cachedAt != null &&
+        DateTime.now().difference(cachedAt) < _cacheTtl;
     if (cached != null && cached.isNotEmpty) {
       _isLoading = false;
       final allAnswers = AuditManager.instance.getAllAnswers();
@@ -116,6 +122,9 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
             }
           }
         });
+      }
+      if (!isFresh) {
+        unawaited(_loadAllTasks());
       }
     } else {
       _loadAllTasks();
@@ -220,6 +229,9 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
 
         for (var taskDoc in tasksSnapshot.docs) {
           final data = taskDoc.data();
+          if (!isTaskApplicableToModel(data, widget.turbineModelRef.id)) {
+            continue;
+          }
           final taskId = taskDoc.id;
 
           final task = _SearchableTask(
@@ -245,6 +257,7 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
 
       // Store in memory cache for instant future loads
       _tasksCache[widget.turbineModelRef.id] = tasks;
+      _tasksCacheTimes[widget.turbineModelRef.id] = DateTime.now();
 
       if (mounted) {
         _allTasks = tasks;
@@ -414,6 +427,7 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
           initialTaskId: task.taskId,
           draftId: widget.draftId,
           turbineId: widget.turbineModelRef.id,
+          turbineModelRef: widget.turbineModelRef,
         ),
       ),
     ).then((_) {

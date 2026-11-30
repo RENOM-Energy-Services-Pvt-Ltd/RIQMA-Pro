@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/audit_manager.dart';
+import '../utils/task_model_filter.dart';
 import '../widgets/audit_card_widget.dart';
 import 'audit/add_new_nc_screen.dart';
 import 'audit_task_screen.dart';
@@ -101,13 +102,30 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
     _subByModel = FirebaseFirestore.instance
         .collection('sub_categories')
         .where('main_categories_ref', isEqualTo: widget.mainCategoryRef)
-        // orderBy removed to bypass composite index requirement; local sorting handles this
+        // orderBy removed to bypass potential index requirements; local sorting handles this
         .snapshots()
         .listen((snapshot) {
       if (!mounted) return;
+      final filtered = snapshot.docs.where((doc) {
+        final data = doc.data();
+        final isAllModels = data['is_all_models'] == true;
+        if (isAllModels) return true;
+        if (data.containsKey('target_models') && data['target_models'] is List) {
+          final targets = (data['target_models'] as List)
+              .map((e) => e.toString().trim())
+              .toList();
+          return targets.contains(widget.turbineModelRef.id);
+        }
+        return true;
+      }).toList()
+        ..sort((a, b) {
+          final aOrder = a.data()['sort_order'] ?? 0;
+          final bOrder = b.data()['sort_order'] ?? 0;
+          return (aOrder as num).compareTo(bOrder as num);
+        });
       _subCategories
         ..clear()
-        ..addAll(snapshot.docs);
+        ..addAll(filtered);
       if (_subCategories.isEmpty) {
         if (mounted) setState(() => _isLoading = false);
       } else {
@@ -280,6 +298,7 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
                           mainCategoryRef: widget.mainCategoryRef,
                           turbineId: widget.turbineId,
                           draftId: widget.draftId,
+                          turbineModelRef: widget.turbineModelRef,
                         ),
                       ),
                     ).then((_) => _recalculateStatsFromLocal());
@@ -317,7 +336,15 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
         final doc = _subCategories[i];
         final subCatId = doc.id;
         final subCatName = (doc.data() as Map<String, dynamic>)['name']?.toString() ?? '';
-        final taskIds = taskSnapshots[i].docs.map((d) => d.id).toList();
+        final taskIds = taskSnapshots[i].docs
+            .where(
+              (d) => isTaskApplicableToModel(
+                d.data(),
+                widget.turbineModelRef.id,
+              ),
+            )
+            .map((d) => d.id)
+            .toList();
         _subCategoryTaskIds[subCatId] = taskIds;
         newStats[subCatId] = _computeStatsFromTaskIds(subCatId, subCatName, taskIds, allAnswers);
       }
@@ -491,10 +518,12 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
         final tSnap = await FirebaseFirestore.instance
             .collection('tasks')
             .where('sub_categories_ref', isEqualTo: subDoc.reference)
-            .limit(1)
             .get();
-        if (tSnap.docs.isNotEmpty) {
-          ref = tSnap.docs.first.data()['referenceoftask']?.toString();
+        for (final doc in tSnap.docs) {
+          if (isTaskApplicableToModel(doc.data(), widget.turbineModelRef.id)) {
+            ref = doc.data()['referenceoftask']?.toString();
+            break;
+          }
         }
       } catch (_) {}
     }
