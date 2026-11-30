@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -275,6 +276,7 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
       modelId: modelDoc['id'].toString(),
       modelName: modelName,
       planId: 'unplanned',
+      auditorId: FirebaseAuth.instance.currentUser?.uid,
     );
 
     if (!mounted) return;

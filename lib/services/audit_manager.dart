@@ -283,6 +283,82 @@ class AuditManager with WidgetsBindingObserver {
     debugPrint('🧹 Audit Session Cleared - Memory Freed');
   }
 
+  /// Sanitizes an ID segment for safe deterministic Firestore document IDs.
+  static String _sanitizeIdSegment(String raw) {
+    final cleaned = raw.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return cleaned.isEmpty ? 'unknown' : cleaned;
+  }
+
+  /// Generates a deterministic, idempotent Firestore document ID for an audit
+  /// draft so retries, double-taps, or offline sync can NEVER create duplicates.
+  static String buildDeterministicSubmissionId({
+    required String? planId,
+    required String turbineId,
+    required String siteId,
+    required String? auditorId,
+    DateTime? referenceDate,
+  }) {
+    final cleanPlan = (planId ?? '').trim();
+    final cleanTurbine = _sanitizeIdSegment(turbineId);
+    if (cleanPlan.isNotEmpty && cleanPlan.toLowerCase() != 'unplanned') {
+      return 'plan_${_sanitizeIdSegment(cleanPlan)}_$cleanTurbine';
+    }
+    final dt = referenceDate ?? DateTime.now();
+    final ymd =
+        '${dt.year.toString().padLeft(4, '0')}${dt.month.toString().padLeft(2, '0')}${dt.day.toString().padLeft(2, '0')}';
+    final cleanAuditor = _sanitizeIdSegment(auditorId ?? 'auditor');
+    final cleanSite = _sanitizeIdSegment(siteId);
+    return 'unplanned_${cleanAuditor}_${cleanSite}_${cleanTurbine}_$ymd';
+  }
+
+  /// Returns the persisted deterministic `submissionId` for the active draft
+  /// (creating & storing one if not yet saved).
+  Future<String> getOrCreateSubmissionId({
+    required String? planId,
+    required String turbineId,
+    required String siteId,
+    required String? auditorId,
+    String? draftId,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final effectiveDraftId =
+        draftId ?? _currentDraftId ?? '${planId ?? "unplanned"}_$turbineId';
+    final metaKey = 'audit_metadata_$effectiveDraftId';
+
+    var meta = <String, dynamic>{};
+    final existingStr = prefs.getString(metaKey);
+    if (existingStr != null && existingStr.isNotEmpty) {
+      try {
+        final decoded = json.decode(existingStr);
+        if (decoded is Map<String, dynamic>) {
+          meta = decoded;
+        }
+      } catch (_) {}
+    }
+
+    final existingSubId = meta['submissionId']?.toString().trim() ?? '';
+    if (existingSubId.isNotEmpty) {
+      return existingSubId;
+    }
+
+    DateTime? createdRef;
+    final tsStr = meta['timestamp']?.toString();
+    if (tsStr != null && tsStr.isNotEmpty) {
+      createdRef = DateTime.tryParse(tsStr);
+    }
+
+    final submissionId = buildDeterministicSubmissionId(
+      planId: planId,
+      turbineId: turbineId,
+      siteId: siteId,
+      auditorId: auditorId,
+      referenceDate: createdRef,
+    );
+    meta['submissionId'] = submissionId;
+    await prefs.setString(metaKey, json.encode(meta));
+    return submissionId;
+  }
+
   /// Save draft metadata (context like site, turbine, etc.)
   Future<void> saveDraftMetadata({
     required String siteId,
@@ -294,9 +370,35 @@ class AuditManager with WidgetsBindingObserver {
     required String modelName,
     String? draftId,
     String? planId,
+    String? auditorId,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final effectiveDraftId = draftId ?? _currentDraftId ?? '${planId ?? "unplanned"}_$turbineId';
+    final metaKey = 'audit_metadata_$effectiveDraftId';
+
+    // Preserve existing submissionId if this draft was already initialized
+    String? existingSubmissionId;
+    final existingStr = prefs.getString(metaKey);
+    if (existingStr != null && existingStr.isNotEmpty) {
+      try {
+        final decoded = json.decode(existingStr);
+        if (decoded is Map<String, dynamic>) {
+          final sub = decoded['submissionId']?.toString().trim();
+          if (sub != null && sub.isNotEmpty) {
+            existingSubmissionId = sub;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final submissionId = existingSubmissionId ??
+        buildDeterministicSubmissionId(
+          planId: planId,
+          turbineId: turbineId,
+          siteId: siteId,
+          auditorId: auditorId,
+        );
+
     final metadata = {
       'siteId': siteId,
       'siteName': siteName,
@@ -306,9 +408,10 @@ class AuditManager with WidgetsBindingObserver {
       'modelId': modelId,
       'modelName': modelName,
       'planId': planId,
+      'submissionId': submissionId,
       'timestamp': DateTime.now().toIso8601String(),
     };
-    await prefs.setString('audit_metadata_$effectiveDraftId', json.encode(metadata));
+    await prefs.setString(metaKey, json.encode(metadata));
     if (_currentDraftId == null && (planId == null || planId == 'unplanned')) {
       await prefs.setString('current_audit_metadata', json.encode(metadata));
     }
@@ -388,40 +491,96 @@ class AuditManager with WidgetsBindingObserver {
     return Map<String, dynamic>.from(_localData);
   }
 
-  /// Clear all saved audit data (from memory AND disk)
-  /// 
-  /// Use this after successful submission to clean up completely.
-  /// For memory-only cleanup, use [clearSession] instead.
-  Future<void> clearAudit() async {
-    _localData.clear();
-    
-    // Clear Data File
-    try {
-      if (kIsWeb) {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.remove(_fileName);
-      } else {
-        final directory = await getApplicationDocumentsDirectory();
-        final file = File('${directory.path}/$_fileName');
-        final bakFile = File('${directory.path}/$_bakFileName');
-        final tmpFile = File('${directory.path}/$_tmpFileName');
-        if (await file.exists()) await file.delete();
-        if (await bakFile.exists()) await bakFile.delete();
-        if (await tmpFile.exists()) await tmpFile.delete();
+  /// Clear all saved audit data (from memory AND disk) for the current audit
+  /// as well as any complementary drafts for the same turbine (e.g., both
+  /// `planId_turbineId` and `unplanned_turbineId` + `current_audit_metadata`),
+  /// so ghost drafts can never prompt a duplicate re-submission.
+  Future<void> clearAudit({String? turbineId}) async {
+    final activeDraftId = _currentDraftId;
+    var resolvedTurbineId = turbineId?.trim();
+
+    if ((resolvedTurbineId == null || resolvedTurbineId.isEmpty) &&
+        activeDraftId != null) {
+      final parts = activeDraftId.split('_');
+      if (parts.length >= 2) {
+        resolvedTurbineId = parts.sublist(1).join('_');
       }
-    } catch (e) {
-      debugPrint('Error clearing audit file: $e');
     }
 
-    // Clear Metadata
+    _localData.clear();
+
+    // Build set of all draft IDs to purge (active + complementary for same turbine)
+    final draftIdsToRemove = <String>{};
+    if (activeDraftId != null && activeDraftId.isNotEmpty) {
+      draftIdsToRemove.add(activeDraftId);
+    }
+
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_metadataKey);
-    
-    // Also clear session state
+    if (resolvedTurbineId != null && resolvedTurbineId.isNotEmpty) {
+      draftIdsToRemove.add('unplanned_$resolvedTurbineId');
+      for (final key in prefs.getKeys()) {
+        if (key.startsWith('audit_metadata_') &&
+            key.endsWith('_$resolvedTurbineId')) {
+          draftIdsToRemove.add(key.replaceFirst('audit_metadata_', ''));
+        }
+      }
+
+      // Also clear legacy `current_audit_metadata` if it points to this turbine
+      final curMetaStr = prefs.getString('current_audit_metadata');
+      if (curMetaStr != null && curMetaStr.isNotEmpty) {
+        try {
+          final decoded = json.decode(curMetaStr);
+          if (decoded is Map &&
+              decoded['turbineId']?.toString() == resolvedTurbineId) {
+            await prefs.remove('current_audit_metadata');
+            await prefs.remove('current_audit_data.json');
+            if (!kIsWeb) {
+              final directory = await getApplicationDocumentsDirectory();
+              for (final name in [
+                'current_audit_data.json',
+                'current_audit_data.json.bak',
+                'current_audit_data.json.tmp',
+              ]) {
+                final f = File('${directory.path}/$name');
+                if (await f.exists()) await f.delete();
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    // Clear Data Files & Metadata for all matching draft IDs
+    for (final dId in draftIdsToRemove) {
+      final fName = 'audit_data_$dId.json';
+      try {
+        if (kIsWeb) {
+          await prefs.remove(fName);
+        } else {
+          final directory = await getApplicationDocumentsDirectory();
+          for (final suffix in ['', '.bak', '.tmp']) {
+            final f = File('${directory.path}/$fName$suffix');
+            if (await f.exists()) await f.delete();
+          }
+        }
+      } catch (e) {
+        debugPrint('Error clearing audit file $fName: $e');
+      }
+      await prefs.remove('audit_metadata_$dId');
+    }
+
+    // Also clear active metadata key if it was legacy `current_audit_metadata`
+    if (activeDraftId == null) {
+      await prefs.remove(_metadataKey);
+    }
+
+    // Clear session state
     _currentDraftId = null;
     _debounceTimer?.cancel();
     _hasPendingChanges = false;
-    debugPrint('🗑️ Audit Data Cleared (Memory + Disk)');
+    debugPrint(
+      '🗑️ Audit Data Cleared (Memory + Disk) for drafts: ${draftIdsToRemove.join(", ")}',
+    );
   }
 
   /// Persist current state with atomic write and safe JSON encoding

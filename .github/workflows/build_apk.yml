@@ -60,15 +60,14 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             ### RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - **Modernized Login Experience**:
-              * Added wind farm background image with soft teal/grey gradient overlay
-              * Added fully working Forgot Password flow (Firebase password reset)
-              * Added floating labels, prefix icons, crisp borders, and teal focus rings
-              * Matched Login button to RENOM primary teal with SemiBold label and press/loading animations
-              * Added current app version badge on the login screen
-            - **Audit Category & Sub-Category Improvements**:
-              * Removed extra empty bottom space from category and sub-category cards (`mainAxisExtent: 152`)
-              * Added Saved Custom NCs list button on sub-category cards matching main categories
+            - **Duplicate Audit Submission Prevention (Critical Fix)**:
+              * Replaced random Firestore auto-IDs with deterministic, idempotent `submission_id` per planned/unplanned audit draft
+              * Added submission re-entrancy locks across Self-Review, Network Stability Check, and Submit flows to prevent double-tap duplicate reports
+              * Added pre-submission Firestore duplicate check with safe "Clear Local Draft" option when a report is already under review or approved
+              * Hardened weak-signal / offline commit handling so queued submissions never prompt duplicate retries
+            - **Complete Local Draft Cleanup**:
+              * Clearing a submitted audit now purges both planned and complementary unplanned local drafts for the same turbine so ghost "Pending Audit" cards cannot trigger duplicate re-submissions
+              * Removed premature random-ID NC creation during mobile upload (aligned with Manager-approval NC sync)
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

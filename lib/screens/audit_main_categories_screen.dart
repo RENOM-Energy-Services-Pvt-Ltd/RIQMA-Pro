@@ -16,7 +16,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/activity_log_service.dart';
 import '../services/audit_manager.dart';
-import '../utils/canonical_schema.dart';
 import '../widgets/audit_card_widget.dart';
 import 'audit/add_new_nc_screen.dart';
 import 'audit_search_screen.dart';
@@ -58,6 +57,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
   final Set<String> _modelDocIds = {};
   final Set<String> _allModelsDocIds = {};
   bool _isLoading = true; // Track loading state
+  bool _isSubmitting = false; // Re-entrancy guard against double submission
 
   // Cached task IDs & calculated progress stats per category to load all cards together
   final Map<String, List<String>> _categoryTaskIds = {};
@@ -85,6 +85,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
       modelId: widget.turbineModelRef.id,
       modelName: widget.planData?['turbine_model']?.toString() ?? '',
       planId: widget.planId,
+      auditorId: FirebaseAuth.instance.currentUser?.uid,
     );
 
     // Subscribe to both category streams and merge results
@@ -233,6 +234,90 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
   }
 
   Future<void> _submitFinalAudit() async {
+    if (_isSubmitting) {
+      debugPrint('⚠️ _submitFinalAudit ignored: submission already in progress');
+      return;
+    }
+    _isSubmitting = true;
+    var shouldRetryAfterRelease = false;
+
+    try {
+      await _performSubmitFinalAudit(
+        onRequestRetry: () => shouldRetryAfterRelease = true,
+      );
+    } finally {
+      _isSubmitting = false;
+    }
+
+    if (shouldRetryAfterRelease && mounted) {
+      unawaited(_submitFinalAudit());
+    }
+  }
+
+  /// Checks Firestore for an existing submission by this auditor for the same
+  /// turbine + plan/date. Returns the conflicting document if it has already
+  /// progressed beyond `pending_self_review`.
+  Future<QueryDocumentSnapshot<Map<String, dynamic>>?>
+      _findAlreadySubmittedDuplicate(String? auditorId) async {
+    if (auditorId == null || auditorId.isEmpty) return null;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('audit_submissions')
+          .where('auditor_id', isEqualTo: auditorId)
+          .get()
+          .timeout(const Duration(seconds: 8));
+
+      final now = DateTime.now();
+      final targetTurbineId = widget.turbineId.trim().toLowerCase();
+      final targetTurbineName = widget.turbineName.trim().toLowerCase();
+      final targetSite = widget.siteName.trim().toLowerCase();
+      final targetPlan = (widget.planId ?? '').trim();
+      final hasPlan =
+          targetPlan.isNotEmpty && targetPlan.toLowerCase() != 'unplanned';
+
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        final status = (data['status'] ?? '').toString().trim().toLowerCase();
+        // Only block if already moved past pending_self_review (e.g. under manager review / approved)
+        if (status.isEmpty || status == 'pending_self_review') continue;
+
+        final docTurbineId = (data['turbine_id'] ?? '').toString().trim().toLowerCase();
+        final docTurbineName = (data['turbine'] ?? '').toString().trim().toLowerCase();
+        final turbineMatches =
+            (targetTurbineId.isNotEmpty && docTurbineId == targetTurbineId) ||
+            (targetTurbineName.isNotEmpty && docTurbineName == targetTurbineName);
+        if (!turbineMatches) continue;
+
+        final docSite = (data['site_name'] ?? data['site'] ?? '')
+            .toString()
+            .trim()
+            .toLowerCase();
+        if (targetSite.isNotEmpty && docSite.isNotEmpty && docSite != targetSite) {
+          continue;
+        }
+
+        final docPlan = (data['plan_id'] ?? '').toString().trim();
+        if (hasPlan && docPlan == targetPlan) {
+          return doc;
+        }
+
+        final ts = data['timestamp'] ?? data['audit_date'] ?? data['created_at'];
+        if (ts is Timestamp) {
+          final dt = ts.toDate();
+          if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+            return doc;
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Pre-submission duplicate check skipped (offline/timeout): $e');
+    }
+    return null;
+  }
+
+  Future<void> _performSubmitFinalAudit({
+    required VoidCallback onRequestRetry,
+  }) async {
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
     // 1. Show Validation Loader
@@ -251,8 +336,68 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
     ));
 
     final pendingTasks = await _scanForPendingTasks();
+    final existingDuplicate = await _findAlreadySubmittedDuplicate(
+      FirebaseAuth.instance.currentUser?.uid,
+    );
     if (!mounted) return;
     Navigator.pop(context); // Close validation loader
+
+    if (existingDuplicate != null) {
+      final dupStatus = (existingDuplicate.data()['status'] ?? 'submitted')
+          .toString()
+          .replaceAll('_', ' ')
+          .toUpperCase();
+      await showDialog<void>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.verified_rounded, color: Color(0xFF00897B), size: 26),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Audit Already Submitted',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            'An audit report for ${widget.siteName} — ${widget.turbineName} is already submitted ($dupStatus).\n\nTo prevent duplicate reports, this local draft will not be uploaded again. You can safely clear this local draft now.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('Keep Draft'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                Navigator.pop(dialogCtx);
+                await AuditManager.instance.clearAudit(
+                  turbineId: widget.turbineId,
+                );
+                if (mounted) {
+                  messenger.showSnackBar(
+                    const SnackBar(
+                      content: Text('Stale local draft cleared.'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                  navigator.pop();
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF00897B),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Clear Local Draft'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
 
     if (pendingTasks.isNotEmpty) {
       _showIncompleteAuditDialog(pendingTasks);
@@ -636,7 +781,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
                 onPressed: () {
                   Navigator.pop(dialogCtx);
                   // Resumes upload immediately - only failed photos will be uploaded!
-                  _submitFinalAudit();
+                  onRequestRetry();
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF00897B),
@@ -761,13 +906,96 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         debugPrint('Error during pre-submission reference sanitization: $e');
       }
 
-      // ── WriteBatch: Atomic Firestore Commit ──
-      final batch = FirebaseFirestore.instance.batch();
+      // ── Deterministic Idempotent Document ID ──
+      // Using a stable submissionId guarantees retries, double-taps, or offline
+      // queue replays ALWAYS write to the exact same Firestore document instead
+      // of creating duplicates.
+      final uniqueDraftId = '${widget.planId ?? "unplanned"}_${widget.turbineId}';
+      final submissionId = await AuditManager.instance.getOrCreateSubmissionId(
+        planId: widget.planId,
+        turbineId: widget.turbineId,
+        siteId: widget.siteId,
+        auditorId: auditorId,
+        draftId: uniqueDraftId,
+      );
 
-      // Pre-reserve the audit document reference (auto-ID)
-      final DocumentReference auditDocRef = FirebaseFirestore.instance.collection('audit_submissions').doc();
+      final DocumentReference auditDocRef = FirebaseFirestore.instance
+          .collection('audit_submissions')
+          .doc(submissionId);
 
-      batch.set(auditDocRef, {
+      // Guard: if this deterministic ID already exists and moved past
+      // pending_self_review, do NOT overwrite it back to pending_self_review.
+      try {
+        final existingDoc = await auditDocRef
+            .get()
+            .timeout(const Duration(seconds: 6));
+        if (existingDoc.exists) {
+          final existingData = existingDoc.data() as Map<String, dynamic>?;
+          final existingStatus =
+              (existingData?['status'] ?? '').toString().trim().toLowerCase();
+          if (existingStatus.isNotEmpty &&
+              existingStatus != 'pending_self_review') {
+            await AuditManager.instance.clearAudit(turbineId: widget.turbineId);
+            navigator.pop(); // Close progress dialog
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(
+                  'This audit is already submitted (${existingStatus.toUpperCase()}). Local draft cleared.',
+                ),
+                backgroundColor: Colors.green,
+              ),
+            );
+            navigator.pop(); // Return to Dashboard
+            return;
+          }
+        }
+      } catch (e) {
+        debugPrint('Deterministic doc pre-check skipped (offline): $e');
+      }
+
+      // Enrich missing category names in audit_data (NC documents are created
+      // authoritatively on Web after Manager Approval via NCService).
+      for (final taskId in finalData.keys) {
+        final taskData = finalData[taskId]!;
+        final existingCat = taskData['main_category_name']?.toString().trim() ?? '';
+        if (existingCat.isEmpty || existingCat == 'Unknown') {
+          try {
+            final taskDoc = await FirebaseFirestore.instance
+                .collection('tasks')
+                .doc(taskId)
+                .get()
+                .timeout(const Duration(seconds: 4));
+            if (taskDoc.exists) {
+              final taskInfo = taskDoc.data()!;
+              final subCategoryRef = taskInfo['sub_categories_ref'] as DocumentReference?;
+              if (subCategoryRef != null) {
+                final subCategoryDoc = await subCategoryRef
+                    .get()
+                    .timeout(const Duration(seconds: 4));
+                if (subCategoryDoc.exists) {
+                  taskData['sub_category_name'] =
+                      (subCategoryDoc.get('name') as String?) ??
+                          taskData['sub_category_name'] ??
+                          '';
+                  final mainCategoryRef =
+                      subCategoryDoc.get('main_categories_ref') as DocumentReference?;
+                  if (mainCategoryRef != null) {
+                    final mainCategoryDoc = await mainCategoryRef
+                        .get()
+                        .timeout(const Duration(seconds: 4));
+                    if (mainCategoryDoc.exists) {
+                      taskData['main_category_name'] =
+                          mainCategoryDoc.get('name') as String;
+                    }
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        }
+      }
+
+      final auditPayload = <String, dynamic>{
         // 1. Core Levels (Schema-Hardened)
         'state_id': stateId,
         'state_name': widget.stateName,
@@ -801,116 +1029,26 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         'plan_id': widget.planId,
         'is_planned': widget.planId != null,
         'is_unplanned': widget.planId == null,
-      });
-
-      uploadProgress.value = {
-        'current': grandTotal,
-        'total': grandTotal,
-        'status': 'Generating NC documents...',
+        'submission_id': submissionId,
       };
 
-      // Generate NC documents — added to WriteBatch for atomicity
-      var batchOpCount = 1; // Already includes the audit doc
-      const batchLimit = 490; // Firestore limit is 500, leave buffer
-
-      for (var taskId in finalData.keys) {
-        final taskData = finalData[taskId]!;
-        final status = taskData['status'];
-        final isCorrected = taskData['is_corrected'] == true;
-        
-        if ((status != null && status != 'OK') || isCorrected) {
-          try {
-            var categoryName = taskData['main_category_name']?.toString() ?? 'Unknown';
-            var subCategoryName = taskData['sub_category_name']?.toString() ?? '';
-            final checkpointTitle = (taskData['question'] as String?) ?? (taskData['title'] as String?) ?? 'Checkpoint';
-
-            // Try fetching task document to get category info if available in Firestore
-            try {
-              final taskDoc = await FirebaseFirestore.instance
-                  .collection('tasks')
-                  .doc(taskId)
-                  .get();
-              
-              if (taskDoc.exists) {
-                final taskInfo = taskDoc.data()!;
-                final subCategoryRef = taskInfo['sub_categories_ref'] as DocumentReference;
-                final subCategoryDoc = await subCategoryRef.get();
-                
-                if (subCategoryDoc.exists) {
-                  subCategoryName = (subCategoryDoc.get('name') as String?) ?? subCategoryName;
-                  final mainCategoryRef = subCategoryDoc.get('main_categories_ref') as DocumentReference;
-                  final mainCategoryDoc = await mainCategoryRef.get();
-                  if (mainCategoryDoc.exists) {
-                    categoryName = mainCategoryDoc.get('name') as String;
-                  }
-                }
-              }
-            } catch (fetchErr) {
-              debugPrint('Task doc lookup for $taskId: $fetchErr');
-            }
-            
-            // Get the first photo URL if available
-            var evidencePhotoUrl = '';
-            if (taskData.containsKey('photos') && taskData['photos'] is List) {
-              final photos = taskData['photos'] as List;
-              if (photos.isNotEmpty) {
-                evidencePhotoUrl = photos[0] as String;
-              }
-            }
-            
-            // If batch is full, commit and start a new one
-            if (batchOpCount >= batchLimit) {
-              await batch.commit();
-              batchOpCount = 0;
-            }
-
-            // Add NC to batch
-            final closurePhotos = CanonicalSchema.readClosurePhotos(taskData);
-            final ncDocRef = FirebaseFirestore.instance.collection('ncs').doc();
-            batch.set(ncDocRef, {
-              'audit_ref': auditDocRef.id,
-              'site_ref': widget.siteRef,
-              'site_name': widget.siteName,
-              'turbine_id': widget.turbineName,
-              'category': categoryName,
-              'sub_category': subCategoryName,
-              'checkpoint': checkpointTitle,
-              'observation': (taskData['observation'] as String?) ?? '',
-              'status': isCorrected ? 'closed' : 'open',
-              'closure_status': isCorrected ? 'approved' : 'open',
-              'is_closed': isCorrected,
-              'is_corrected': isCorrected,
-              'severity': CanonicalSchema.readSeverity(taskData).isNotEmpty
-                  ? CanonicalSchema.readSeverity(taskData)
-                  : 'MCF',
-              'photos': evidencePhotoUrl.isNotEmpty
-                  ? <String>[evidencePhotoUrl]
-                  : <String>[],
-              'auditor_id': auditorId,
-              'auditor_name': auditorName,
-              'audit_date': FieldValue.serverTimestamp(),
-              'created_at': FieldValue.serverTimestamp(),
-              'is_custom_nc': taskData['is_custom_nc'] == true,
-              // Include OSC details for Closed NCs
-              if (isCorrected) ...{
-                'closure_remark': CanonicalSchema.readClosureRemark(taskData),
-                if (closurePhotos.isNotEmpty) 'closure_photos': closurePhotos,
-                'closure_date': FieldValue.serverTimestamp(),
-              }
-            });
-            batchOpCount++;
-          } catch (e) {
-            // Log error but don't fail the entire submission
-            debugPrint('Error creating NC document for task $taskId: $e');
-          }
-        }
+      // ── Commit single idempotent audit document ──
+      // If weak signal delays server ACK beyond 25s, Firestore offline
+      // persistence has already queued this deterministic doc write safely.
+      var queuedOffline = false;
+      try {
+        await auditDocRef
+            .set(auditPayload)
+            .timeout(const Duration(seconds: 25));
+      } on TimeoutException {
+        queuedOffline = true;
+        debugPrint(
+          '📶 Audit $submissionId queued in Firestore offline cache; will sync automatically.',
+        );
       }
 
-      // ── Commit the atomic batch ──
-      await batch.commit();
-
-      // Cleanup
-      await AuditManager.instance.clearAudit();
+      // Cleanup ALL local draft variants for this turbine (planned + unplanned)
+      await AuditManager.instance.clearAudit(turbineId: widget.turbineId);
 
       // Update Plan Status if applicable
       if (widget.planId != null) {
@@ -922,7 +1060,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
             'status': 'completed',
             'linked_audit_id': auditDocRef.id,
             'completed_at': FieldValue.serverTimestamp(),
-          });
+          }).timeout(const Duration(seconds: 10));
         } catch (e) {
           debugPrint('Error updating plan status: $e');
         }
@@ -931,7 +1069,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
       navigator.pop(); // Close loading dialog
       
       // Log successful audit submission
-      await ActivityLogService.instance.logActivity(
+      unawaited(ActivityLogService.instance.logActivity(
         actionType: 'AUDIT_SUBMIT',
         description: 'Submitted audit for ${widget.siteName} - ${widget.turbineName}',
         metadata: {
@@ -941,12 +1079,17 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
           'turbineName': widget.turbineName,
           'auditId': auditDocRef.id,
           'planId': widget.planId,
+          'queuedOffline': queuedOffline,
         },
-      );
+      ));
       
       messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Audit Submitted Successfully!'),
+        SnackBar(
+          content: Text(
+            queuedOffline
+                ? 'Audit saved & queued for automatic sync once network stabilizes!'
+                : 'Audit Submitted Successfully!',
+          ),
           backgroundColor: Colors.green,
         ),
       );

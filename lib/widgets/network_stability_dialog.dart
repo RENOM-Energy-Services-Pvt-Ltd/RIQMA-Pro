@@ -34,6 +34,7 @@ class _NetworkStabilityDialogState extends State<NetworkStabilityDialog>
     with SingleTickerProviderStateMixin {
   bool _isChecking = true;
   bool _isSuccess = false;
+  bool _hasTriggeredConfirm = false;
   String _stepMessage = 'Initializing network probe...';
   double _progress = 0.1;
   NetworkStabilityResult? _result;
@@ -63,6 +64,7 @@ class _NetworkStabilityDialogState extends State<NetworkStabilityDialog>
   }
 
   Future<void> _runStabilityCheck() async {
+    if (_hasTriggeredConfirm) return;
     setState(() {
       _isChecking = true;
       _isSuccess = false;
@@ -82,9 +84,10 @@ class _NetworkStabilityDialogState extends State<NetworkStabilityDialog>
       },
     );
 
-    if (!mounted) return;
+    if (!mounted || _hasTriggeredConfirm) return;
 
     if (result.isStable) {
+      _hasTriggeredConfirm = true;
       setState(() {
         _isChecking = false;
         _isSuccess = true;
@@ -328,7 +331,9 @@ class _NetworkStabilityDialogState extends State<NetworkStabilityDialog>
                         ],
                       ),
                       child: ElevatedButton.icon(
-                        onPressed: _runStabilityCheck,
+                        onPressed: (_isChecking || _isSuccess || _hasTriggeredConfirm)
+                            ? null
+                            : _runStabilityCheck,
                         icon: const Icon(Icons.refresh_rounded, size: 20, color: Colors.white),
                         label: const Text(
                           'Retry Test',

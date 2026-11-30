@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -10,7 +9,7 @@ import '../widgets/network_stability_dialog.dart';
 /// Pre-submission quality gate screen.
 /// Shows a categorized summary of all audit answers,
 /// highlighting "Not OK" items with photos, severity, and correction status.
-class AuditorSelfReviewScreen extends StatelessWidget {
+class AuditorSelfReviewScreen extends StatefulWidget {
   final Map<String, Map<String, dynamic>> auditData;
   final VoidCallback onConfirmSubmit;
   final String siteName;
@@ -27,6 +26,20 @@ class AuditorSelfReviewScreen extends StatelessWidget {
     required this.pendingCount,
     super.key,
   });
+
+  @override
+  State<AuditorSelfReviewScreen> createState() => _AuditorSelfReviewScreenState();
+}
+
+class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
+  bool _isSubmitTriggered = false;
+
+  Map<String, Map<String, dynamic>> get auditData => widget.auditData;
+  VoidCallback get onConfirmSubmit => widget.onConfirmSubmit;
+  String get siteName => widget.siteName;
+  String get turbineName => widget.turbineName;
+  int get totalTasks => widget.totalTasks;
+  int get pendingCount => widget.pendingCount;
 
   @override
   Widget build(BuildContext context) {
@@ -356,18 +369,24 @@ class AuditorSelfReviewScreen extends StatelessWidget {
             width: double.infinity,
             height: 56,
             child: ElevatedButton.icon(
-              onPressed: pendingCount > 0 
-                ? null 
-                : () {
+              onPressed: (pendingCount > 0 || _isSubmitTriggered)
+                ? null
+                : () async {
+                    setState(() => _isSubmitTriggered = true);
+                    var confirmed = false;
                     // Check network stability before popping screen and submitting
-                    unawaited(NetworkStabilityDialog.show(
+                    await NetworkStabilityDialog.show(
                       context: context,
                       onStabilityConfirmed: () {
+                        confirmed = true;
                         // Pop this review screen, then trigger submit in parent
                         Navigator.of(context).pop();
                         onConfirmSubmit();
                       },
-                    ));
+                    );
+                    if (!confirmed && mounted) {
+                      setState(() => _isSubmitTriggered = false);
+                    }
                   },
               icon: Icon(
                 pendingCount > 0 ? Icons.lock_outline_rounded : Icons.check_circle_outline, 
