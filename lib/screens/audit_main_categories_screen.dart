@@ -1368,7 +1368,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
           crossAxisCount: 2,
           crossAxisSpacing: 16,
           mainAxisSpacing: 16,
-          mainAxisExtent: 152,
+          mainAxisExtent: 124,
         ),
         itemCount: 6,
         itemBuilder: (context, index) => const AuditCardSkeleton(),
@@ -1398,7 +1398,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         crossAxisCount: 2,
         crossAxisSpacing: 10,
         mainAxisSpacing: 10,
-        mainAxisExtent: 152,
+        mainAxisExtent: 124,
       ),
       itemCount: _categories.length,
       itemBuilder: (context, index) {

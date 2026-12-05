@@ -122,51 +122,134 @@ class HomeTab extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Dashboard Overview',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  // Modern Dashboard Header Row
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Dashboard Overview',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF00897B).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: const Color(0xFF00897B).withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.calendar_today_rounded,
+                              size: 13,
+                              color: Color(0xFF00897B),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              getCurrentFinancialYearLabel(),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF00897B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 24),
-                  
-                  // Metrics Cards
-                  _buildMetricCard(
-                    context: context,
-                    title: 'Total Planned',
-                    value: '$totalPlanned',
-                    icon: Icons.assignment_outlined,
-                    iconColor: Colors.lightBlue,
+                  const SizedBox(height: 18),
+
+                  // Modern KPI Summary Grid
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isCompact = constraints.maxWidth < 360;
+                      final kpis = [
+                        _buildMetricCard(
+                          context: context,
+                          title: 'Total Planned',
+                          value: '$totalPlanned',
+                          icon: Icons.assignment_outlined,
+                          iconColor: const Color(0xFF0284C7),
+                        ),
+                        _buildMetricCard(
+                          context: context,
+                          title: 'Actual',
+                          value: '$actual',
+                          icon: Icons.check_circle_outline_rounded,
+                          iconColor: const Color(0xFF10B981),
+                        ),
+                        _buildMetricCard(
+                          context: context,
+                          title: 'Completion Rate',
+                          value: '$completionRate%',
+                          icon: Icons.pie_chart_outline_rounded,
+                          iconColor: const Color(0xFF6366F1),
+                          progress: totalPlanned > 0
+                              ? (actual / totalPlanned).clamp(0.0, 1.0)
+                              : 0.0,
+                        ),
+                      ];
+
+                      if (isCompact) {
+                        return Column(
+                          children: [
+                            kpis[0],
+                            const SizedBox(height: 10),
+                            kpis[1],
+                            const SizedBox(height: 10),
+                            kpis[2],
+                          ],
+                        );
+                      }
+
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: kpis[0]),
+                          const SizedBox(width: 10),
+                          Expanded(child: kpis[1]),
+                          const SizedBox(width: 10),
+                          Expanded(child: kpis[2]),
+                        ],
+                      );
+                    },
                   ),
-                  const SizedBox(height: 16),
-                  _buildMetricCard(
-                    context: context,
-                    title: 'Actual',
-                    value: '$actual',
-                    icon: Icons.check_circle_outline,
-                    iconColor: Colors.lightGreen,
-                  ),
-                  const SizedBox(height: 16),
-                  _buildMetricCard(
-                    context: context,
-                    title: 'Completion Rate',
-                    value: '$completionRate%',
-                    icon: Icons.pie_chart_outline,
-                    iconColor: Colors.blue,
-                  ),
-                  
-                  const SizedBox(height: 32),
-                  
+
+                  const SizedBox(height: 26),
+
                   // Site Performance Section
-                  const Text(
-                    'Site Performance',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Site Performance',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                      Text(
+                        '${sitePerformance.length} Sites',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   ...sitePerformance.entries.map((entry) {
                     final siteName = entry.key;
                     final data = entry.value;
@@ -182,8 +265,8 @@ class HomeTab extends StatelessWidget {
                       percentage: percentage,
                     );
                   }),
-                  
-                  const SizedBox(height: 32),
+
+                  const SizedBox(height: 26),
                   
                   // Recent Activity Section (Audit-Wise NC Points for Current FY)
                   Row(
@@ -425,44 +508,91 @@ class HomeTab extends StatelessWidget {
     required String value,
     required IconData icon,
     required Color iconColor,
+    double? progress,
   }) {
-    return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: iconColor.withValues(alpha: isDark ? 0.08 : 0.09),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
       child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Row(
+        padding: const EdgeInsets.all(14.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: iconColor.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(icon, color: iconColor, size: 32),
-            ),
-            const SizedBox(width: 16),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w500,
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: iconColor.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
                   ),
+                  child: Icon(icon, color: iconColor, size: 18),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
+                if (progress != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: iconColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      'YTD',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: iconColor,
+                      ),
+                    ),
                   ),
-                ),
               ],
             ),
+            const SizedBox(height: 12),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (progress != null) ...[
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  backgroundColor: iconColor.withValues(alpha: 0.15),
+                  valueColor: AlwaysStoppedAnimation<Color>(iconColor),
+                  minHeight: 5,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -476,43 +606,100 @@ class HomeTab extends StatelessWidget {
     required int total,
     required double percentage,
   }) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      elevation: 1,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  siteName,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  '$completed/$total Completed',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            LinearProgressIndicator(
-              value: percentage,
-              color: Theme.of(context).colorScheme.primary,
-              minHeight: 8,
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ],
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final pctInt = (percentage * 100).round();
+    final Color statusColor;
+    if (pctInt >= 80) {
+      statusColor = const Color(0xFF10B981);
+    } else if (pctInt >= 40) {
+      statusColor = const Color(0xFFF59E0B);
+    } else {
+      statusColor = const Color(0xFF0284C7);
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14.0),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.18 : 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.wind_power_rounded, color: statusColor, size: 17),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      siteName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '$completed of $total audits completed',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: statusColor.withValues(alpha: 0.35)),
+                ),
+                child: Text(
+                  '$pctInt%',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: statusColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: percentage.clamp(0.0, 1.0),
+              backgroundColor: statusColor.withValues(alpha: 0.14),
+              valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+              minHeight: 7,
+            ),
+          ),
+        ],
       ),
     );
   }

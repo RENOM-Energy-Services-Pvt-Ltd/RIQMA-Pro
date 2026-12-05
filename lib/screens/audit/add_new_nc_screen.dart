@@ -110,6 +110,10 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
   String? _closurePhotoPath;
 
   List<String> _rootCauses = [];
+  bool _isClosureFormOpen = false;
+  XFile? _pickedClosureImage;
+  bool _isSavingClosure = false;
+  late FocusNode _observationFocusNode;
 
   @override
   void initState() {
@@ -130,6 +134,9 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
     _observationController = TextEditingController(
       text: (data['observation'] as String?) ?? '',
     );
+    _observationFocusNode = FocusNode()..addListener(() {
+      if (mounted) setState(() {});
+    });
     _closureRemarkController = TextEditingController(
       text: CanonicalSchema.readClosureRemark(data),
     );
@@ -170,6 +177,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
   void dispose() {
     _subCategoryController.dispose();
     _titleController.dispose();
+    _observationFocusNode.dispose();
     _observationController.dispose();
     _closureRemarkController.dispose();
     super.dispose();
@@ -330,178 +338,40 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
     }
   }
 
-  void _showCorrectionDialog() {
-    final remarkController = TextEditingController(text: _closureRemarkController.text);
-    var currentPhotoUrl = _closurePhotoPath;
-    var selectedRootCause = _selectedRootCause;
-    XFile? pickedImage;
-    var isUploading = false;
+  Future<void> _saveInlineClosure() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final remark = _closureRemarkController.text.trim();
+    if (remark.isEmpty) {
+      messenger.showSnackBar(const SnackBar(content: Text('Please enter a remark')));
+      return;
+    }
+    if (_pickedClosureImage == null && _closurePhotoPath == null) {
+      messenger.showSnackBar(const SnackBar(content: Text('Please take a proof photo')));
+      return;
+    }
 
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
-        builder: (dialogCtx, setDialogState) {
-          return AlertDialog(
-            title: const Text('Record Correction'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: remarkController,
-                    decoration: const InputDecoration(
-                      labelText: 'How was it fixed?',
-                      hintText: 'e.g., Tightened loose connection',
-                      border: OutlineInputBorder(),
-                    ),
-                    maxLines: 2,
-                  ),
-                  const SizedBox(height: 16),
-                  if (_rootCauses.isNotEmpty) ...[
-                    DropdownButtonFormField<String>(
-                      initialValue: selectedRootCause,
-                      decoration: const InputDecoration(
-                        labelText: 'Root Cause',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: _rootCauses.map((cause) => DropdownMenuItem(value: cause, child: Text(cause))).toList(),
-                      onChanged: (val) => setDialogState(() => selectedRootCause = val),
-                    ),
-                    const SizedBox(height: 16),
-                  ],
-                  const Text('Proof of Correction:', style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  InkWell(
-                    onTap: () async {
-                      final source = await _selectPhotoSource(context);
-                      if (source == null) return;
-                      final picker = ImagePicker();
-                      final image = await picker.pickImage(source: source);
-                      if (image != null) {
-                        setDialogState(() {
-                          pickedImage = image;
-                          currentPhotoUrl = null;
-                        });
-                      }
-                    },
-                    child: Stack(
-                      children: [
-                        Container(
-                          height: 150,
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            color: Colors.grey[200],
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.grey[400]!),
-                          ),
-                          alignment: Alignment.center,
-                          child: pickedImage != null
-                              ? (kIsWeb || pickedImage!.path.startsWith('http')
-                                  ? Image.network(pickedImage!.path, fit: BoxFit.cover)
-                                  : Image.file(File(pickedImage!.path), fit: BoxFit.cover))
-                              : currentPhotoUrl != null
-                                  ? (kIsWeb || currentPhotoUrl!.startsWith('http')
-                                      ? Image.network(currentPhotoUrl!, fit: BoxFit.cover)
-                                      : Image.file(File(currentPhotoUrl!), fit: BoxFit.cover))
-                                  : const Column(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        Icon(Icons.camera_alt, color: Colors.grey, size: 40),
-                                        Text('Tap to Take/Import Photo', style: TextStyle(color: Colors.grey)),
-                                      ],
-                                    ),
-                        ),
-                        if (pickedImage != null || currentPhotoUrl != null)
-                          Positioned(
-                            top: 8,
-                            right: 8,
-                            child: GestureDetector(
-                              onTap: () {
-                                setDialogState(() {
-                                  pickedImage = null;
-                                  currentPhotoUrl = null;
-                                });
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: Colors.red.shade600,
-                                  shape: BoxShape.circle,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.3),
-                                      blurRadius: 3,
-                                    ),
-                                  ],
-                                ),
-                                child: const Icon(Icons.close, color: Colors.white, size: 16),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (isUploading)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 16.0),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: isUploading ? null : () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: isUploading
-                    ? null
-                    : () async {
-                        final navigator = Navigator.of(context);
-                        final messenger = ScaffoldMessenger.of(context);
+    var localPath = _closurePhotoPath;
+    if (_pickedClosureImage != null) {
+      setState(() => _isSavingClosure = true);
+      localPath = await _compressClosurePhotoLocally(_pickedClosureImage!);
+      if (mounted) setState(() => _isSavingClosure = false);
+    }
 
-                        if (remarkController.text.trim().isEmpty) {
-                          messenger.showSnackBar(const SnackBar(content: Text('Please enter a remark')));
-                          return;
-                        }
-                        if (pickedImage == null && currentPhotoUrl == null) {
-                          messenger.showSnackBar(const SnackBar(content: Text('Please take a proof photo')));
-                          return;
-                        }
+    if (localPath == null) {
+      messenger.showSnackBar(const SnackBar(content: Text('Failed to save photo')));
+      return;
+    }
 
-                        var localPath = currentPhotoUrl;
-                        if (pickedImage != null) {
-                          setDialogState(() => isUploading = true);
-                          localPath = await _compressClosurePhotoLocally(pickedImage!);
-                          setDialogState(() => isUploading = false);
-                        }
-
-                        if (localPath != null) {
-                          setState(() {
-                            _closureRemarkController.text = remarkController.text.trim();
-                            _closurePhotoPath = localPath;
-                            if (selectedRootCause != null) {
-                              _selectedRootCause = selectedRootCause;
-                            }
-                            _isCorrected = true;
-                            _status = 'Not OK';
-                          });
-
-                          if (navigator.canPop()) navigator.pop();
-                        } else {
-                          messenger.showSnackBar(const SnackBar(content: Text('Failed to save photo')));
-                        }
-                      },
-                child: const Text('Save Correction'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
+    if (mounted) {
+      setState(() {
+        _closureRemarkController.text = remark;
+        _closurePhotoPath = localPath;
+        _pickedClosureImage = null;
+        _isCorrected = true;
+        _status = 'Not OK';
+        _isClosureFormOpen = false;
+      });
+    }
   }
 
   Future<void> _confirmAndRemovePhoto(String path) async {
@@ -730,14 +600,17 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
           // Header Bar (Matches AuditTaskScreen header gradient & layout)
           Container(
             padding: EdgeInsets.only(
-              top: MediaQuery.of(context).padding.top + 8,
-              bottom: 12,
-              left: 16,
+              top: MediaQuery.of(context).padding.top + 4,
+              bottom: 6,
+              left: 8,
               right: 16,
+            ),
+            constraints: BoxConstraints(
+              minHeight: MediaQuery.of(context).padding.top + 48.0,
             ),
             decoration: const BoxDecoration(
               gradient: LinearGradient(
-                colors: [Color(0xFF1A237E), Color(0xFF00E5FF)],
+                colors: [Color(0xFF00897B), Color(0xFF1565C0)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
@@ -752,21 +625,22 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
             child: Row(
               children: [
                 IconButton(
-                  icon: const Icon(Icons.arrow_back_ios, color: Colors.white, size: 20),
+                  icon: const Icon(Icons.arrow_back, color: Colors.white),
                   onPressed: () => Navigator.pop(context),
-                  padding: EdgeInsets.zero,
+                  padding: const EdgeInsets.all(8),
                   constraints: const BoxConstraints(),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 6),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
                         widget.mainCategoryName,
                         style: const TextStyle(
                           color: Colors.white70,
-                          fontSize: 12,
+                          fontSize: 11,
                           fontFamily: 'Outfit',
                         ),
                         maxLines: 1,
@@ -778,7 +652,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                             : 'Add New Checkpoint',
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 14,
+                          fontSize: 15,
                           fontWeight: FontWeight.bold,
                           fontFamily: 'Outfit',
                         ),
@@ -792,24 +666,24 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
             ),
           ),
 
-          // Form Content
+          // Form Content (Matches AuditTaskScreen 1-to-1)
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20.0),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Card 1: Category & Checkpoint Name Details
+                  // Card 1: Checkpoint Details
                   _buildElectricCard(
+                    sectionTitle: 'Checkpoint Details',
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Sub-Category Name (Typeable)
                         TextField(
                           controller: _subCategoryController,
                           onChanged: (_) => setState(() {}),
                           style: const TextStyle(
-                            fontSize: 14,
+                            fontSize: 13.5,
                             fontWeight: FontWeight.w600,
                             fontFamily: 'Outfit',
                           ),
@@ -817,28 +691,36 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                             labelText: 'Sub-Category Name',
                             hintText: 'Enter sub-category name',
                             labelStyle: TextStyle(color: Colors.grey.shade700, fontSize: 13),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            floatingLabelStyle: const TextStyle(
+                              color: Color(0xFF00897B),
+                              fontWeight: FontWeight.w600,
+                            ),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.15)),
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Color(0xFF00897B), width: 1.8),
                             ),
                             filled: true,
                             fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
 
                         // Reference Selection Field
                         InkWell(
                           onTap: _openReferencePicker,
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(10),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             decoration: BoxDecoration(
                               color: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.15)),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
                             ),
                             child: Row(
                               children: [
@@ -856,7 +738,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                                             ? _selectedReference!
                                             : 'Tap to select reference',
                                         style: TextStyle(
-                                          fontSize: 14,
+                                          fontSize: 13.5,
                                           fontWeight: FontWeight.w600,
                                           fontFamily: 'Outfit',
                                           color: _selectedReference != null
@@ -879,369 +761,368 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
 
                         // Checkpoint Title
                         TextField(
                           controller: _titleController,
                           style: const TextStyle(
-                            fontSize: 14,
+                            fontSize: 13.5,
                             fontWeight: FontWeight.bold,
                             fontFamily: 'Outfit',
                           ),
                           decoration: InputDecoration(
                             labelText: 'Checkpoint Name',
                             labelStyle: TextStyle(color: Colors.grey.shade700, fontSize: 13),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            floatingLabelStyle: const TextStyle(
+                              color: Color(0xFF00897B),
+                              fontWeight: FontWeight.w600,
+                            ),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                             enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.15)),
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Color(0xFF00897B), width: 1.8),
                             ),
                             filled: true,
                             fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 10),
 
                   // Card 2: Status Selection (Matches AuditTaskScreen exactly)
                   _buildElectricCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Status',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1A237E),
-                            fontFamily: 'Outfit',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildStatusButton(
-                                label: 'OK',
-                                isSelected: _status == 'OK',
-                                color: const Color(0xFF388E3C),
-                                icon: Icons.check_circle_outline,
-                                onTap: () {
-                                  if (_isCorrected) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('This NC has a Closure During Audit and remains "Not OK".'),
-                                        duration: Duration(seconds: 2),
-                                        backgroundColor: Colors.orange,
-                                      ),
-                                    );
-                                    return;
-                                  }
-                                  setState(() {
-                                    _status = 'OK';
-                                    _subStatus = null;
-                                  });
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  SizedBox(
-                                    width: double.infinity,
-                                    child: _buildStatusButton(
-                                      label: 'NOT OK',
-                                      isSelected: _status == 'Not OK',
-                                      color: const Color(0xFFD32F2F),
-                                      icon: Icons.cancel_outlined,
-                                      onTap: () {
-                                        setState(() {
-                                          _status = 'Not OK';
-                                        });
-                                      },
-                                    ),
-                                  ),
-                                  if (_isCorrected)
-                                    Positioned(
-                                      top: -6,
-                                      right: -6,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: Colors.green[600],
-                                          borderRadius: BorderRadius.circular(4),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: Colors.black.withValues(alpha: 0.1),
-                                              blurRadius: 2,
-                                              offset: const Offset(0, 1),
-                                            ),
-                                          ],
-                                        ),
-                                        child: const Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.check, color: Colors.white, size: 8),
-                                            SizedBox(width: 2),
-                                            Text(
-                                              'Corrected',
-                                              style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _buildStatusButton(
-                                label: 'NA',
-                                isSelected: _status == 'NA',
-                                color: Colors.grey.shade600,
-                                icon: Icons.do_not_disturb_alt,
-                                onTap: () {
-                                  if (_isCorrected) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('This NC has a Closure During Audit and remains "Not OK".'),
-                                        duration: Duration(seconds: 2),
-                                        backgroundColor: Colors.orange,
-                                      ),
-                                    );
-                                    return;
-                                  }
-                                  setState(() {
-                                    _status = 'NA';
-                                    _subStatus = null;
-                                  });
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        // Severity Levels (Aobs, MCF, CF)
-                        if (_status == 'Not OK') ...[
-                          const SizedBox(height: 16),
+                    sectionTitle: 'Status',
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        children: [
                           Row(
                             children: [
                               Expanded(
                                 child: _buildStatusButton(
-                                  label: 'Aobs',
-                                  isSelected: _subStatus == 'Aobs',
-                                  color: Colors.amber.shade700,
-                                  icon: Icons.warning_amber_rounded,
-                                  compact: true,
-                                  onTap: () => setState(() => _subStatus = 'Aobs'),
+                                  label: 'OK',
+                                  isSelected: _status == 'OK',
+                                  color: const Color(0xFF388E3C),
+                                  icon: Icons.check_circle_outline,
+                                  onTap: () {
+                                    if (_isCorrected) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('This NC has a Closure During Audit and remains "Not OK".'),
+                                          duration: Duration(seconds: 2),
+                                          backgroundColor: Colors.orange,
+                                        ),
+                                      );
+                                      return;
+                                    }
+                                    setState(() {
+                                      _status = 'OK';
+                                      _subStatus = null;
+                                    });
+                                  },
                                 ),
                               ),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 8),
                               Expanded(
-                                child: _buildStatusButton(
-                                  label: 'MCF',
-                                  isSelected: _subStatus == 'MCF',
-                                  color: Colors.blue.shade700,
-                                  icon: Icons.info_outline,
-                                  compact: true,
-                                  onTap: () => setState(() => _subStatus = 'MCF'),
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: _buildStatusButton(
+                                        label: 'NOT OK',
+                                        isSelected: _status == 'Not OK',
+                                        color: const Color(0xFFD32F2F),
+                                        icon: Icons.cancel_outlined,
+                                        onTap: () {
+                                          setState(() {
+                                            _status = 'Not OK';
+                                          });
+                                        },
+                                      ),
+                                    ),
+                                    if (_isCorrected)
+                                      Positioned(
+                                        top: -6,
+                                        right: -6,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.green[600],
+                                            borderRadius: BorderRadius.circular(4),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: Colors.black.withValues(alpha: 0.1),
+                                                blurRadius: 2,
+                                                offset: const Offset(0, 1),
+                                              ),
+                                            ],
+                                          ),
+                                          child: const Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(Icons.check, color: Colors.white, size: 8),
+                                              SizedBox(width: 2),
+                                              Text(
+                                                'Corrected',
+                                                style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 8),
                               Expanded(
                                 child: _buildStatusButton(
-                                  label: 'CF',
-                                  isSelected: _subStatus == 'CF',
-                                  color: Colors.red.shade700,
-                                  icon: Icons.error_outline,
-                                  compact: true,
-                                  onTap: () => setState(() => _subStatus = 'CF'),
+                                  label: 'NA',
+                                  isSelected: _status == 'NA',
+                                  color: Colors.grey.shade600,
+                                  icon: Icons.do_not_disturb_alt,
+                                  onTap: () {
+                                    if (_isCorrected) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('This NC has a Closure During Audit and remains "Not OK".'),
+                                          duration: Duration(seconds: 2),
+                                          backgroundColor: Colors.orange,
+                                        ),
+                                      );
+                                      return;
+                                    }
+                                    setState(() {
+                                      _status = 'NA';
+                                      _subStatus = null;
+                                    });
+                                  },
                                 ),
                               ),
                             ],
                           ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
 
-                  // Card 3: Photos (Matches AuditTaskScreen photo card exactly)
-                  _buildElectricCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
+                          // Severity Levels (Aobs, MCF, CF)
+                          if (_status == 'Not OK') ...[
+                            const SizedBox(height: 6),
                             Row(
                               children: [
-                                const Text(
-                                  'Photos',
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                    color: Color(0xFF1A237E),
-                                    fontFamily: 'Outfit',
+                                Expanded(
+                                  child: _buildStatusButton(
+                                    label: 'Aobs',
+                                    isSelected: _subStatus == 'Aobs',
+                                    color: const Color(0xFF111827),
+                                    icon: Icons.warning_amber_rounded,
+                                    compact: true,
+                                    onTap: () => setState(() => _subStatus = 'Aobs'),
                                   ),
                                 ),
-                                if (_status == 'Not OK')
-                                  const Text(' *', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: _buildStatusButton(
+                                    label: 'MCF',
+                                    isSelected: _subStatus == 'MCF',
+                                    color: const Color(0xFF1565C0),
+                                    icon: Icons.info_outline,
+                                    compact: true,
+                                    onTap: () => setState(() => _subStatus = 'MCF'),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: _buildStatusButton(
+                                    label: 'CF',
+                                    isSelected: _subStatus == 'CF',
+                                    color: const Color(0xFFD32F2F),
+                                    icon: Icons.error_outline,
+                                    compact: true,
+                                    onTap: () => setState(() => _subStatus = 'CF'),
+                                  ),
+                                ),
                               ],
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.grey[100],
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                '${_photos.length} Attached',
-                                style: TextStyle(fontSize: 10, color: Colors.grey[600], fontWeight: FontWeight.bold),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Card 3: Photos (Compact inline row matching AuditTaskScreen)
+                  _buildElectricCard(
+                    sectionTitle: 'Photos',
+                    trailingHeader: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.grey[100],
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        '${_photos.length} Attached',
+                        style: TextStyle(fontSize: 9.5, color: Colors.grey[700], fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Photos',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.grey[700],
                               ),
                             ),
+                            if (_status == 'Not OK')
+                              const Text(' *', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
                           ],
                         ),
-                        const SizedBox(height: 16),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              ..._photos.map((path) => Padding(
-                                    padding: const EdgeInsets.only(right: 14.0, top: 6.0),
-                                    child: Stack(
-                                      clipBehavior: Clip.none,
-                                      children: [
-                                        GestureDetector(
-                                          onTap: () => _showFullImage(path),
-                                          child: Container(
-                                            decoration: BoxDecoration(
-                                              borderRadius: BorderRadius.circular(6),
-                                              border: Border.all(color: Colors.grey.shade300),
-                                            ),
-                                            child: ClipRRect(
-                                              borderRadius: BorderRadius.circular(5),
-                                              child: (kIsWeb || path.startsWith('http'))
-                                                  ? Image.network(
-                                                      path,
-                                                      width: 80,
-                                                      height: 80,
-                                                      fit: BoxFit.cover,
-                                                      errorBuilder: (context, error, stackTrace) => Container(
-                                                        width: 80,
-                                                        height: 80,
-                                                        color: Colors.grey.shade200,
-                                                        child: const Icon(Icons.broken_image, color: Colors.grey, size: 24),
-                                                      ),
-                                                    )
-                                                  : Image.file(
-                                                      File(path),
-                                                      width: 80,
-                                                      height: 80,
-                                                      fit: BoxFit.cover,
-                                                      errorBuilder: (context, error, stackTrace) => Container(
-                                                        width: 80,
-                                                        height: 80,
-                                                        color: Colors.grey.shade200,
-                                                        child: const Icon(Icons.broken_image, color: Colors.grey, size: 24),
-                                                      ),
-                                                    ),
-                                            ),
-                                          ),
-                                        ),
-                                        Positioned(
-                                          top: -6,
-                                          right: -6,
-                                          child: GestureDetector(
-                                            onTap: () => _confirmAndRemovePhoto(path),
-                                            child: Container(
-                                              padding: const EdgeInsets.all(3),
-                                              decoration: BoxDecoration(
-                                                color: Colors.red.shade600,
-                                                shape: BoxShape.circle,
-                                                boxShadow: [
-                                                  BoxShadow(
-                                                    color: Colors.black.withValues(alpha: 0.25),
-                                                    blurRadius: 3,
-                                                    offset: const Offset(0, 1),
-                                                  ),
-                                                ],
-                                              ),
-                                              child: const Icon(
-                                                Icons.close,
-                                                size: 14,
-                                                color: Colors.white,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  )),
-                              if (_photos.length < 3)
-                                 Padding(
-                                  padding: const EdgeInsets.only(top: 6.0),
-                                  child: GestureDetector(
-                                    onTap: _capturePhoto,
-                                    child: Container(
-                                      width: 80,
-                                      height: 80,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF5F7FA),
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(
-                                          color: const Color(0xFF00E5FF).withValues(alpha: 0.5),
-                                          width: 1.5,
-                                        ),
-                                      ),
-                                      child: Column(
-                                        mainAxisAlignment: MainAxisAlignment.center,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                ..._photos.map((path) => Padding(
+                                      padding: const EdgeInsets.only(right: 10.0, top: 4.0, bottom: 2.0),
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
                                         children: [
-                                          const Icon(Icons.add_a_photo_outlined, color: Color(0xFF00E5FF), size: 24),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            'Add Photo',
-                                            style: TextStyle(fontSize: 9, color: Colors.grey[600], fontWeight: FontWeight.bold),
+                                          GestureDetector(
+                                            onTap: () => _showFullImage(path),
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: Colors.grey.shade300),
+                                              ),
+                                              child: ClipRRect(
+                                                borderRadius: BorderRadius.circular(5),
+                                                child: (kIsWeb || path.startsWith('http'))
+                                                    ? Image.network(
+                                                        path,
+                                                        width: 54,
+                                                        height: 54,
+                                                        fit: BoxFit.cover,
+                                                        errorBuilder: (context, error, stackTrace) => Container(
+                                                          width: 54,
+                                                          height: 54,
+                                                          color: Colors.grey.shade200,
+                                                          child: const Icon(Icons.broken_image, color: Colors.grey, size: 20),
+                                                        ),
+                                                      )
+                                                    : Image.file(
+                                                        File(path),
+                                                        width: 54,
+                                                        height: 54,
+                                                        fit: BoxFit.cover,
+                                                        errorBuilder: (context, error, stackTrace) => Container(
+                                                          width: 54,
+                                                          height: 54,
+                                                          color: Colors.grey.shade200,
+                                                          child: const Icon(Icons.broken_image, color: Colors.grey, size: 20),
+                                                        ),
+                                                      ),
+                                              ),
+                                            ),
+                                          ),
+                                          Positioned(
+                                            top: -5,
+                                            right: -5,
+                                            child: GestureDetector(
+                                              onTap: () => _confirmAndRemovePhoto(path),
+                                              child: Container(
+                                                padding: const EdgeInsets.all(2.5),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.red.shade600,
+                                                  shape: BoxShape.circle,
+                                                  boxShadow: [
+                                                    BoxShadow(
+                                                      color: Colors.black.withValues(alpha: 0.25),
+                                                      blurRadius: 3,
+                                                      offset: const Offset(0, 1),
+                                                    ),
+                                                  ],
+                                                ),
+                                                child: const Icon(
+                                                  Icons.close,
+                                                  size: 12,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ),
                                           ),
                                         ],
                                       ),
+                                    )),
+                                if (_photos.length < 3)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4.0, bottom: 2.0),
+                                    child: GestureDetector(
+                                      onTap: _capturePhoto,
+                                      child: Container(
+                                        width: 54,
+                                        height: 54,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFF0FDFA),
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: const Color(0xFF00897B).withValues(alpha: 0.45),
+                                            width: 1.3,
+                                          ),
+                                        ),
+                                        child: Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            const Icon(Icons.add_a_photo_outlined, color: Color(0xFF00897B), size: 18),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              'Add Photo',
+                                              style: TextStyle(fontSize: 7.5, color: Colors.grey[700], fontWeight: FontWeight.bold),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 10),
 
-                  // Card 4: Observation Notes (Matches AuditTaskScreen notes card)
+                  // Card 4: Observation Notes (Matches AuditTaskScreen advanced notes card)
                   _buildElectricCard(
+                    sectionTitle: 'Notes',
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Text(
-                          'Observation Notes',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1A237E),
-                            fontFamily: 'Outfit',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
                         TextField(
                           controller: _observationController,
-                          maxLines: 3,
-                          style: const TextStyle(fontSize: 14, fontFamily: 'Outfit'),
+                          focusNode: _observationFocusNode,
+                          minLines: 3,
+                          maxLines: 6,
+                          keyboardType: TextInputType.multiline,
+                          textCapitalization: TextCapitalization.sentences,
+                          enableInteractiveSelection: true,
+                          style: const TextStyle(fontSize: 13.5, fontFamily: 'Outfit', height: 1.4),
                           decoration: InputDecoration(
                             label: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -1251,129 +1132,346 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                                   const Text(' *', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
                               ],
                             ),
+                            hintText: 'Write detailed observation...',
+                            hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 13),
+                            labelStyle: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                            floatingLabelStyle: const TextStyle(
+                              color: Color(0xFF00897B),
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
                             alignLabelWithHint: true,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
+                            ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.1)),
+                              borderSide: BorderSide(
+                                color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
+                                width: 1.2,
+                              ),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(color: Color(0xFF00897B), width: 1.8),
                             ),
                             filled: true,
                             fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-                            contentPadding: const EdgeInsets.all(16),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           ),
+                        ),
+                        const SizedBox(height: 6),
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _observationController,
+                          builder: (context, value, _) {
+                            return Row(
+                              children: [
+                                Text(
+                                  '${value.text.length} chars',
+                                  style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500, fontWeight: FontWeight.w500),
+                                ),
+                                const Spacer(),
+                                if (value.text.isNotEmpty)
+                                  InkWell(
+                                    onTap: () => _observationController.clear(),
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      child: Text(
+                                        'Clear',
+                                        style: TextStyle(fontSize: 11, color: Colors.red.shade600, fontWeight: FontWeight.w600),
+                                      ),
+                                    ),
+                                  ),
+                                if (_observationFocusNode.hasFocus) ...[
+                                  const SizedBox(width: 6),
+                                  InkWell(
+                                    onTap: () => _observationFocusNode.unfocus(),
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF00897B).withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: const Text(
+                                        'Done',
+                                        style: TextStyle(fontSize: 11, color: Color(0xFF00897B), fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            );
+                          },
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 10),
 
                   // Card 5: Root Cause Dropdown (If available)
                   if (_rootCauses.isNotEmpty) ...[
                     _buildElectricCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Root Cause Analysis',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF1A237E),
-                              fontFamily: 'Outfit',
-                            ),
+                      sectionTitle: 'Root Cause',
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _selectedRootCause,
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          labelText: 'Select Root Cause',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
                           ),
-                          const SizedBox(height: 12),
-                          DropdownButtonFormField<String>(
-                            initialValue: _selectedRootCause,
-                            isExpanded: true,
-                            decoration: InputDecoration(
-                              labelText: 'Select Root Cause',
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.1)),
-                              ),
-                              filled: true,
-                              fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                            ),
-                            items: [
-                              const DropdownMenuItem<String>(
-                                value: null,
-                                child: Text('None / Select later'),
-                              ),
-                              ..._rootCauses.map((rc) => DropdownMenuItem<String>(
-                                    value: rc,
-                                    child: Text(rc, style: const TextStyle(fontSize: 13, fontFamily: 'Outfit')),
-                                  )),
-                            ],
-                            onChanged: (val) => setState(() => _selectedRootCause = val),
+                          filled: true,
+                          fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        ),
+                        items: [
+                          const DropdownMenuItem<String>(
+                            value: null,
+                            child: Text('None / Select later'),
                           ),
+                          ..._rootCauses.map((rc) => DropdownMenuItem<String>(
+                                value: rc,
+                                child: Text(rc, style: const TextStyle(fontSize: 13, fontFamily: 'Outfit')),
+                              )),
                         ],
+                        onChanged: (val) => setState(() => _selectedRootCause = val),
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 10),
                   ],
 
-                  // Card 6: Deviation Corrected Button (Matches AuditTaskScreen exactly)
+                  // Card 6: Inline Closure During Audit (Matches AuditTaskScreen)
                   if (_status == 'Not OK' || _isCorrected) ...[
                     _buildElectricCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                _isCorrected ? Icons.check_circle : Icons.build_circle,
-                                color: _isCorrected ? Colors.green : Colors.orange,
+                      sectionTitle: 'Closure During Audit',
+                      tagColor: _isCorrected ? Colors.green[700] : Colors.orange[800],
+                      trailingHeader: _isCorrected
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.green.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(5),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  _isCorrected ? 'Closure During Audit' : 'Fix Deviation Now?',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: _isCorrected ? Colors.green[800] : Colors.orange[900],
-                                    fontFamily: 'Outfit',
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.check_circle, size: 11, color: Colors.green[700]),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    'Closed',
+                                    style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Colors.green[800]),
                                   ),
+                                ],
+                              ),
+                            )
+                          : null,
+                      child: AnimatedSize(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (!_isClosureFormOpen) ...[
+                              if (_isCorrected) ...[
+                                Text(
+                                  'Remark: ${_closureRemarkController.text.isNotEmpty ? _closureRemarkController.text : "-"}',
+                                  style: TextStyle(fontSize: 13, color: Colors.grey[800]),
+                                ),
+                                if (_closurePhotoPath != null) ...[
+                                  const SizedBox(height: 8),
+                                  OutlinedButton.icon(
+                                    onPressed: () => _showFullImage(_closurePhotoPath!),
+                                    icon: const Icon(Icons.image, size: 18),
+                                    label: const Text('View Proof'),
+                                  ),
+                                ],
+                                const SizedBox(height: 10),
+                              ],
+                              ElevatedButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _pickedClosureImage = null;
+                                    _isClosureFormOpen = true;
+                                  });
+                                },
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: _isCorrected ? Colors.grey[200] : const Color(0xFF00897B),
+                                  foregroundColor: _isCorrected ? Colors.black : Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical: 11),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                ),
+                                child: Text(
+                                  _isCorrected ? 'Edit Closure' : 'Add Closure',
+                                  style: const TextStyle(fontWeight: FontWeight.w600),
                                 ),
                               ),
-                            ],
-                          ),
-                          if (_isCorrected) ...[
-                            const SizedBox(height: 12),
-                            Text(
-                              'Remark: ${_closureRemarkController.text.isNotEmpty ? _closureRemarkController.text : "-"}',
-                              style: TextStyle(color: Colors.grey[800], fontFamily: 'Outfit'),
-                            ),
-                            const SizedBox(height: 8),
-                            // View Proof Button
-                            if (_closurePhotoPath != null)
-                              OutlinedButton.icon(
-                                onPressed: () => _showFullImage(_closurePhotoPath!),
-                                icon: const Icon(Icons.image),
-                                label: const Text('View Proof'),
+                            ] else ...[
+                              TextField(
+                                controller: _closureRemarkController,
+                                style: const TextStyle(fontSize: 13.5, fontFamily: 'Outfit'),
+                                decoration: InputDecoration(
+                                  labelText: 'How was it fixed?',
+                                  hintText: 'e.g., Tightened loose connection',
+                                  floatingLabelBehavior: FloatingLabelBehavior.auto,
+                                  floatingLabelStyle: const TextStyle(
+                                    color: Color(0xFF00897B),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  prefixIcon: const Icon(Icons.build_outlined, size: 18, color: Color(0xFF00897B)),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(color: Color(0xFF00897B), width: 1.8),
+                                  ),
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                ),
+                                maxLines: 2,
                               ),
+                              const SizedBox(height: 12),
+                              const Text(
+                                'Proof of Correction',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                              ),
+                              const SizedBox(height: 6),
+                              InkWell(
+                                onTap: _isSavingClosure
+                                    ? null
+                                    : () async {
+                                        final source = await _selectPhotoSource(context);
+                                        if (source == null) return;
+                                        final picker = ImagePicker();
+                                        final image = await picker.pickImage(source: source);
+                                        if (image != null && mounted) {
+                                          setState(() {
+                                            _pickedClosureImage = image;
+                                            _closurePhotoPath = null;
+                                          });
+                                        }
+                                      },
+                                borderRadius: BorderRadius.circular(12),
+                                child: Stack(
+                                  children: [
+                                    Container(
+                                      height: 88,
+                                      width: double.infinity,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF0FDFA),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: const Color(0xFF00897B).withValues(alpha: 0.35),
+                                          width: 1.3,
+                                        ),
+                                      ),
+                                      clipBehavior: Clip.antiAlias,
+                                      alignment: Alignment.center,
+                                      child: _pickedClosureImage != null
+                                          ? (kIsWeb || _pickedClosureImage!.path.startsWith('http')
+                                              ? Image.network(_pickedClosureImage!.path, fit: BoxFit.cover, width: double.infinity, height: 88)
+                                              : Image.file(File(_pickedClosureImage!.path), fit: BoxFit.cover, width: double.infinity, height: 88))
+                                          : _closurePhotoPath != null
+                                              ? (kIsWeb || _closurePhotoPath!.startsWith('http')
+                                                  ? Image.network(_closurePhotoPath!, fit: BoxFit.cover, width: double.infinity, height: 88)
+                                                  : Image.file(File(_closurePhotoPath!), fit: BoxFit.cover, width: double.infinity, height: 88))
+                                              : Column(
+                                                  mainAxisAlignment: MainAxisAlignment.center,
+                                                  children: [
+                                                    Container(
+                                                      padding: const EdgeInsets.all(8),
+                                                      decoration: BoxDecoration(
+                                                        color: const Color(0xFF00897B).withValues(alpha: 0.12),
+                                                        shape: BoxShape.circle,
+                                                      ),
+                                                      child: const Icon(Icons.add_a_photo_outlined, color: Color(0xFF00897B), size: 20),
+                                                    ),
+                                                    const SizedBox(height: 5),
+                                                    const Text(
+                                                      'Tap to Add Proof',
+                                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F766E)),
+                                                    ),
+                                                    Text(
+                                                      'Camera or Gallery',
+                                                      style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+                                                    ),
+                                                  ],
+                                                ),
+                                    ),
+                                    if (_pickedClosureImage != null || _closurePhotoPath != null)
+                                      Positioned(
+                                        top: 6,
+                                        right: 6,
+                                        child: GestureDetector(
+                                          onTap: () {
+                                            setState(() {
+                                              _pickedClosureImage = null;
+                                              _closurePhotoPath = null;
+                                            });
+                                          },
+                                          child: Container(
+                                            padding: const EdgeInsets.all(4),
+                                            decoration: BoxDecoration(
+                                              color: Colors.red.shade600,
+                                              shape: BoxShape.circle,
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: Colors.black.withValues(alpha: 0.25),
+                                                  blurRadius: 3,
+                                                ),
+                                              ],
+                                            ),
+                                            child: const Icon(Icons.close, color: Colors.white, size: 14),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  TextButton(
+                                    onPressed: _isSavingClosure
+                                        ? null
+                                        : () => setState(() {
+                                              _isClosureFormOpen = false;
+                                            }),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ElevatedButton(
+                                    onPressed: _isSavingClosure ? null : _saveInlineClosure,
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF00897B),
+                                      foregroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                    child: _isSavingClosure
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                          )
+                                        : const Text('Save Closure', style: TextStyle(fontWeight: FontWeight.w600)),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
-                          const SizedBox(height: 16),
-                          ElevatedButton(
-                            onPressed: _showCorrectionDialog,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _isCorrected ? Colors.grey[200] : const Color(0xFF00E5FF),
-                              foregroundColor: _isCorrected ? Colors.black : Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
-                            child: Text(
-                              _isCorrected ? 'Edit Correction' : 'Record On-Spot Correction',
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Outfit'),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 10),
                   ],
 
                   const SizedBox(height: 40),
@@ -1421,8 +1519,14 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
   );
 }
 
-  Widget _buildElectricCard({required Widget child}) {
+  Widget _buildElectricCard({
+    required Widget child,
+    String? sectionTitle,
+    Widget? trailingHeader,
+    Color? tagColor,
+  }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final effectiveTagColor = tagColor ?? const Color(0xFF1A237E);
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
@@ -1439,10 +1543,54 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
             offset: const Offset(0, 1),
           ),
         ],
-        border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.1), width: 1),
+        border: Border.all(color: Theme.of(context).dividerColor.withValues(alpha: 0.14), width: 1),
       ),
-      padding: const EdgeInsets.all(18.0),
-      child: child,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (sectionTitle != null)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                  decoration: BoxDecoration(
+                    color: effectiveTagColor.withValues(alpha: 0.12),
+                    borderRadius: const BorderRadius.only(
+                      bottomRight: Radius.circular(10),
+                    ),
+                  ),
+                  child: Text(
+                    sectionTitle,
+                    style: TextStyle(
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.bold,
+                      color: effectiveTagColor,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ),
+                if (trailingHeader != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 5, right: 10),
+                    child: trailingHeader,
+                  ),
+              ],
+            ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              12.0,
+              sectionTitle != null ? 6.0 : 12.0,
+              12.0,
+              12.0,
+            ),
+            child: child,
+          ),
+        ],
+      ),
     );
   }
 
@@ -1456,50 +1604,72 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: EdgeInsets.symmetric(vertical: compact ? 8 : 12),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: EdgeInsets.symmetric(vertical: compact ? 5 : 7),
         decoration: BoxDecoration(
-          color: isSelected ? color : Theme.of(context).cardColor,
+          color: isSelected ? color : Colors.white,
           border: Border.all(
-            color: isSelected ? color : Theme.of(context).dividerColor.withValues(alpha: 0.1),
-            width: isSelected ? 2 : 1,
+            color: isSelected ? color : const Color(0xFFCBD5E1),
+            width: 1,
           ),
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: color.withValues(alpha: 0.3),
-                    blurRadius: 8,
-                    offset: const Offset(0, 4),
-                  )
-                ]
-              : null,
+          borderRadius: BorderRadius.circular(10),
         ),
-        child: Column(
-          children: [
-            Icon(
-              icon,
-              color: isSelected ? Colors.white : Colors.grey[500],
-              size: compact ? 18 : 24,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(9),
+          child: CustomPaint(
+            painter: _NcDiagonalLineTexturePainter(
+              isSelected ? Colors.white.withValues(alpha: 0.18) : const Color(0xFF94A3B8).withValues(alpha: 0.25),
             ),
-            const SizedBox(height: 6),
-            Text(
-              label,
-              style: TextStyle(
-                color: isSelected ? Colors.white : Theme.of(context).colorScheme.onSurfaceVariant,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                fontSize: compact ? 11 : 13,
-                fontFamily: 'Outfit',
-                letterSpacing: 0.5,
-              ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  color: isSelected ? Colors.white : Colors.grey[600],
+                  size: compact ? 14 : 16,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: isSelected ? Colors.white : const Color(0xFF334155),
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                    fontSize: compact ? 11 : 12,
+                    fontFamily: 'Outfit',
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
+}
+
+class _NcDiagonalLineTexturePainter extends CustomPainter {
+  final Color color;
+  _NcDiagonalLineTexturePainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.0;
+    const spacing = 7.0;
+    for (var x = -size.height; x < size.width + size.height; x += spacing) {
+      canvas.drawLine(
+        Offset(x, size.height),
+        Offset(x + size.height, 0),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _NcDiagonalLineTexturePainter old) => old.color != color;
 }
 
 /// Modern Searchable Reference Picker Bottom Sheet

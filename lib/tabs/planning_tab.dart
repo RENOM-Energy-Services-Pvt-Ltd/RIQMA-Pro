@@ -72,27 +72,50 @@ class _PlanningTabState extends State<PlanningTab> {
       ),
       body: Column(
         children: [
-          // Search Bar
+          // Modern Search Bar
           Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: TextField(
-              controller: _searchController,
-              onChanged: (val) => setState(() => _searchQuery = val),
-              decoration: InputDecoration(
-                hintText: 'Search',
-                prefixIcon: const Icon(Icons.search),
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(30),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 0),
-              ),
+            padding: const EdgeInsets.fromLTRB(16.0, 14.0, 16.0, 10.0),
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _searchController,
+              builder: (context, value, _) {
+                return TextField(
+                  controller: _searchController,
+                  onChanged: (val) => setState(() => _searchQuery = val),
+                  decoration: InputDecoration(
+                    hintText: 'Search by site, WTG model, or state...',
+                    hintStyle: TextStyle(fontSize: 13.5, color: Colors.grey.shade500),
+                    prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF00897B)),
+                    suffixIcon: value.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 18, color: Colors.grey),
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _searchQuery = '');
+                            },
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFF00897B), width: 1.6),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                  ),
+                );
+              },
             ),
           ),
-          
-          // Filter Buttons
+
+          // Modern Filter Bar (1-tap clear, cascading filters, searchable sheets, date presets)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16.0),
@@ -113,36 +136,127 @@ class _PlanningTabState extends State<PlanningTab> {
                             return s == _selectedState!.trim().toLowerCase();
                           }).toList()
                         : allDocs);
-                
+
+                // Further narrow WTG Model options when Site is selected
+                final modelDocs = _selectedSite != null
+                    ? stateDocs.where((d) {
+                        final site = (d.data() as Map<String, dynamic>)['site_name']?.toString();
+                        return site == _selectedSite;
+                      }).toList()
+                    : stateDocs;
+
+                final hasActiveFilters = (!_hasRestrictedState && _selectedState != null) ||
+                    _selectedSite != null ||
+                    _selectedModel != null ||
+                    _selectedDateRange != null ||
+                    _searchQuery.trim().isNotEmpty;
+
                 return Row(
                   children: [
+                    if (hasActiveFilters) ...[
+                      InkWell(
+                        onTap: () {
+                          _searchController.clear();
+                          setState(() {
+                            _searchQuery = '';
+                            if (!_hasRestrictedState) _selectedState = null;
+                            _selectedSite = null;
+                            _selectedModel = null;
+                            _selectedDateRange = null;
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(20),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade50,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: Colors.red.shade200),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.refresh_rounded, size: 14, color: Colors.red.shade700),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Reset',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.red.shade700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     _buildFilterButton(
-                      'State', 
-                      _effectiveState, 
-                      () => _showStateFilterDialog(allDocs),
+                      label: 'State',
+                      icon: Icons.map_outlined,
+                      selectedValue: _effectiveState,
+                      onTap: () => _showStateFilterDialog(allDocs),
+                      onClear: _hasRestrictedState
+                          ? null
+                          : () => setState(() {
+                                _selectedState = null;
+                                _selectedSite = null;
+                                _selectedModel = null;
+                              }),
                       isLocked: _hasRestrictedState,
                     ),
                     const SizedBox(width: 8),
                     _buildFilterButton(
-                      'Site', 
-                      _selectedSite, 
-                      () => _showFilterDialog('Site', stateDocs, 'site_name', (val) => setState(() => _selectedSite = val))
+                      label: 'Site',
+                      icon: Icons.location_on_outlined,
+                      selectedValue: _selectedSite,
+                      onTap: () => _showFilterDialog(
+                        'Site',
+                        stateDocs,
+                        'site_name',
+                        _selectedSite,
+                        (val) => setState(() {
+                          _selectedSite = val;
+                          // Clear incompatible model when site changes
+                          if (val != null && _selectedModel != null) {
+                            final validModels = stateDocs
+                                .where((d) => (d.data() as Map<String, dynamic>)['site_name'] == val)
+                                .map((d) => (d.data() as Map<String, dynamic>)['turbine_model']?.toString())
+                                .toSet();
+                            if (!validModels.contains(_selectedModel)) {
+                              _selectedModel = null;
+                            }
+                          }
+                        }),
+                      ),
+                      onClear: () => setState(() {
+                        _selectedSite = null;
+                      }),
                     ),
                     const SizedBox(width: 8),
                     _buildFilterButton(
-                      'WTG Model', 
-                      _selectedModel, 
-                      () => _showFilterDialog('WTG Model', stateDocs, 'turbine_model', (val) => setState(() => _selectedModel = val))
+                      label: 'WTG Model',
+                      icon: Icons.wind_power_outlined,
+                      selectedValue: _selectedModel,
+                      onTap: () => _showFilterDialog(
+                        'WTG Model',
+                        modelDocs,
+                        'turbine_model',
+                        _selectedModel,
+                        (val) => setState(() => _selectedModel = val),
+                      ),
+                      onClear: () => setState(() => _selectedModel = null),
                     ),
                     const SizedBox(width: 8),
                     _buildDateFilterButton(),
                   ],
                 );
-              }
+              },
             ),
           ),
-          
-          const SizedBox(height: 16),
+
+          const SizedBox(height: 12),
 
           // List of Plans
           Expanded(
@@ -213,35 +327,83 @@ class _PlanningTabState extends State<PlanningTab> {
     );
   }
 
-  Widget _buildFilterButton(String label, String? selectedValue, VoidCallback onTap, {bool isLocked = false}) {
+  Widget _buildFilterButton({
+    required String label,
+    required IconData icon,
+    required String? selectedValue,
+    required VoidCallback onTap,
+    VoidCallback? onClear,
+    bool isLocked = false,
+  }) {
     final isSelected = selectedValue != null;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF00897B).withValues(alpha: 0.1) : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? const Color(0xFF00897B) : Colors.grey[300]!
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(22),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: EdgeInsets.fromLTRB(12, 7, isSelected && !isLocked && onClear != null ? 8 : 10, 7),
+          decoration: BoxDecoration(
+            color: isSelected ? const Color(0xFF00897B) : Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: isSelected ? const Color(0xFF00897B) : const Color(0xFFE2E8F0),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: isSelected
+                    ? const Color(0xFF00897B).withValues(alpha: 0.22)
+                    : Colors.black.withValues(alpha: 0.03),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
           ),
-        ),
-        child: Row(
-          children: [
-            Text(
-              isSelected ? selectedValue : label, 
-              style: TextStyle(
-                color: isSelected ? const Color(0xFF00897B) : Colors.black87,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-              )
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              isLocked ? Icons.lock_outline : Icons.arrow_drop_down, 
-              size: isLocked ? 14 : 20,
-              color: isSelected ? const Color(0xFF00897B) : Colors.grey
-            ),
-          ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 15,
+                color: isSelected ? Colors.white : const Color(0xFF00897B),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                isSelected ? selectedValue : label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: isSelected ? Colors.white : const Color(0xFF1E293B),
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 4),
+              if (isLocked)
+                Icon(
+                  Icons.lock_outline,
+                  size: 13,
+                  color: isSelected ? Colors.white70 : Colors.grey,
+                )
+              else if (isSelected && onClear != null)
+                GestureDetector(
+                  onTap: onClear,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.close_rounded, size: 12, color: Colors.white),
+                  ),
+                )
+              else
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 17,
+                  color: isSelected ? Colors.white : Colors.grey.shade500,
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -254,35 +416,162 @@ class _PlanningTabState extends State<PlanningTab> {
       label = '${DateFormat('MMM d').format(_selectedDateRange!.start)} - ${DateFormat('MMM d').format(_selectedDateRange!.end)}';
     }
 
-    return GestureDetector(
-      onTap: _selectDateRange,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF00897B).withValues(alpha: 0.1) : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? const Color(0xFF00897B) : Colors.grey[300]!
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _showDatePresetsSheet,
+        borderRadius: BorderRadius.circular(22),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: EdgeInsets.fromLTRB(12, 7, isSelected ? 8 : 12, 7),
+          decoration: BoxDecoration(
+            color: isSelected ? const Color(0xFF00897B) : Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: isSelected ? const Color(0xFF00897B) : const Color(0xFFE2E8F0),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: isSelected
+                    ? const Color(0xFF00897B).withValues(alpha: 0.22)
+                    : Colors.black.withValues(alpha: 0.03),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.calendar_month_outlined,
+                size: 15,
+                color: isSelected ? Colors.white : const Color(0xFF00897B),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: isSelected ? Colors.white : const Color(0xFF1E293B),
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                ),
+              ),
+              if (isSelected) ...[
+                const SizedBox(width: 4),
+                GestureDetector(
+                  onTap: () => setState(() => _selectedDateRange = null),
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.close_rounded, size: 12, color: Colors.white),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
-        child: Row(
-          children: [
-            Text(
-              label, 
-              style: TextStyle(
-                color: isSelected ? const Color(0xFF00897B) : Colors.black87,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-              )
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              Icons.calendar_today, 
-              size: 16,
-              color: isSelected ? const Color(0xFF00897B) : Colors.grey
-            ),
-          ],
-        ),
       ),
+    );
+  }
+
+  void _showDatePresetsSheet() {
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final weekStart = todayStart.subtract(Duration(days: todayStart.weekday - 1));
+    final weekEnd = weekStart.add(const Duration(days: 6));
+    final monthStart = DateTime(now.year, now.month, 1);
+    final monthEnd = DateTime(now.year, now.month + 1, 0);
+    final next30End = todayStart.add(const Duration(days: 30));
+
+    final presets = <(String, DateTimeRange?)>[
+      ('All Dates', null),
+      ('Today', DateTimeRange(start: todayStart, end: todayStart)),
+      ('This Week', DateTimeRange(start: weekStart, end: weekEnd)),
+      ('This Month', DateTimeRange(start: monthStart, end: monthEnd)),
+      ('Next 30 Days', DateTimeRange(start: todayStart, end: next30End)),
+    ];
+
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const Text(
+                  'Filter by Date',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: presets.map((p) {
+                    final range = p.$2;
+                    final isActive = (range == null && _selectedDateRange == null) ||
+                        (range != null &&
+                            _selectedDateRange != null &&
+                            range.start == _selectedDateRange!.start &&
+                            range.end == _selectedDateRange!.end);
+                    return ChoiceChip(
+                      label: Text(p.$1),
+                      selected: isActive,
+                      selectedColor: const Color(0xFF00897B),
+                      labelStyle: TextStyle(
+                        color: isActive ? Colors.white : const Color(0xFF1E293B),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12.5,
+                      ),
+                      onSelected: (_) {
+                        setState(() => _selectedDateRange = range);
+                        Navigator.pop(sheetCtx);
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheetCtx);
+                    _selectDateRange();
+                  },
+                  icon: const Icon(Icons.date_range_rounded, color: Color(0xFF00897B)),
+                  label: const Text(
+                    'Custom Date Range',
+                    style: TextStyle(color: Color(0xFF00897B), fontWeight: FontWeight.w600),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFF00897B)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -349,64 +638,177 @@ class _PlanningTabState extends State<PlanningTab> {
       return;
     }
 
-    _showFilterDialog('State', allDocs, 'state', (val) => setState(() => _selectedState = val));
+    _showFilterDialog('State', allDocs, 'state', _selectedState, (val) {
+      setState(() {
+        _selectedState = val;
+        // Cascading clear when State changes
+        if (val == null) {
+          _selectedSite = null;
+          _selectedModel = null;
+        } else {
+          final targetState = val.trim().toLowerCase();
+          final validSites = allDocs
+              .where((d) => ((d.data() as Map<String, dynamic>)['state']?.toString().trim().toLowerCase() ?? '') == targetState)
+              .map((d) => (d.data() as Map<String, dynamic>)['site_name']?.toString())
+              .toSet();
+          if (_selectedSite != null && !validSites.contains(_selectedSite)) {
+            _selectedSite = null;
+          }
+          final validModels = allDocs
+              .where((d) => ((d.data() as Map<String, dynamic>)['state']?.toString().trim().toLowerCase() ?? '') == targetState)
+              .map((d) => (d.data() as Map<String, dynamic>)['turbine_model']?.toString())
+              .toSet();
+          if (_selectedModel != null && !validModels.contains(_selectedModel)) {
+            _selectedModel = null;
+          }
+        }
+      });
+    });
   }
 
-  void _showFilterDialog(String title, List<QueryDocumentSnapshot> docs, String field, void Function(String?) onSelect) {
-    // Extract unique values
-    final values = <String>{};
-    for (var doc in docs) {
+  void _showFilterDialog(
+    String title,
+    List<QueryDocumentSnapshot> docs,
+    String field,
+    String? currentValue,
+    void Function(String?) onSelect,
+  ) {
+    final counts = <String, int>{};
+    for (final doc in docs) {
       final data = doc.data() as Map<String, dynamic>;
-      if (data[field] != null) {
-        values.add(data[field].toString());
+      final raw = data[field]?.toString().trim();
+      if (raw != null && raw.isNotEmpty) {
+        counts[raw] = (counts[raw] ?? 0) + 1;
       }
     }
-    final sortedValues = values.toList()..sort();
+    final sortedValues = counts.keys.toList()..sort();
 
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (context) {
-        return Container(
-          padding: const EdgeInsets.symmetric(vertical: 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Select $title',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 10),
-              ListTile(
-                leading: const Icon(Icons.clear_all),
-                title: const Text('Clear Filter'),
-                onTap: () {
-                  onSelect(null);
-                  Navigator.pop(context);
-                },
-              ),
-              const Divider(),
-              Expanded(
-                child: sortedValues.isEmpty
-                    ? Center(child: Text('No ${title.toLowerCase()} options available'))
-                    : ListView.builder(
-                        itemCount: sortedValues.length,
-                        itemBuilder: (context, index) {
-                          final value = sortedValues[index];
-                          return ListTile(
-                            title: Text(value),
-                            onTap: () {
-                              onSelect(value);
-                              Navigator.pop(context);
-                            },
-                          );
-                        },
+      builder: (sheetCtx) {
+        var sheetSearch = '';
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final filteredValues = sheetSearch.isEmpty
+                ? sortedValues
+                : sortedValues
+                    .where((v) => v.toLowerCase().contains(sheetSearch.toLowerCase()))
+                    .toList();
+
+            return SizedBox(
+              height: MediaQuery.of(context).size.height * 0.62,
+              child: SafeArea(
+                child: Column(
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        margin: const EdgeInsets.only(top: 10, bottom: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      child: Row(
+                        children: [
+                          Text(
+                            'Select $title',
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                          ),
+                          const Spacer(),
+                          if (currentValue != null)
+                            TextButton(
+                              onPressed: () {
+                                onSelect(null);
+                                Navigator.pop(sheetCtx);
+                              },
+                              child: const Text('Clear', style: TextStyle(color: Colors.red)),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: TextField(
+                        onChanged: (val) => setSheetState(() => sheetSearch = val.trim()),
+                        decoration: InputDecoration(
+                          hintText: 'Filter ${title.toLowerCase()}...',
+                          prefixIcon: const Icon(Icons.search, size: 19),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FAFC),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: filteredValues.isEmpty
+                          ? Center(child: Text('No ${title.toLowerCase()} options available'))
+                          : ListView.builder(
+                              itemCount: filteredValues.length,
+                              itemBuilder: (context, index) {
+                                final value = filteredValues[index];
+                                final count = counts[value] ?? 0;
+                                final isSelected = currentValue == value;
+                                return ListTile(
+                                  leading: Icon(
+                                    isSelected ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+                                    color: isSelected ? const Color(0xFF00897B) : Colors.grey.shade400,
+                                    size: 20,
+                                  ),
+                                  title: Text(
+                                    value,
+                                    style: TextStyle(
+                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                      color: isSelected ? const Color(0xFF00897B) : Colors.black87,
+                                    ),
+                                  ),
+                                  trailing: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? const Color(0xFF00897B).withValues(alpha: 0.14)
+                                          : Colors.grey.shade100,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      '$count',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: isSelected ? const Color(0xFF00897B) : Colors.grey.shade700,
+                                      ),
+                                    ),
+                                  ),
+                                  onTap: () {
+                                    onSelect(value);
+                                    Navigator.pop(sheetCtx);
+                                  },
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     );

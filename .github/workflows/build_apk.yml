@@ -60,10 +60,19 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             ### RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - **Task Screen Default Severity UI**:
-              * Show only non-empty `Aobs`, `MCF`, and `CF` entries in the Default Severity badge on `AuditTaskScreen` (hiding empty items instead of showing `-`)
-              * Reduced the Default Severity badge size (`fontSize: 10.0`, compact padding & spacing) for a cleaner layout
-            - **Includes all v1.0.22 & v1.0.21 fixes** (model filtering, search cache refresh, and duplicate audit prevention)
+            - **Modernized Dashboard & Header**:
+              * Clean 3-column KPI cards with soft mint-teal pastel AppBar gradient
+              * Upgraded Site Performance cards with status badges and progress bars
+            - **Audit Cards & Category Grids**:
+              * Solid, polished status colors and crisp borders on audit cards
+              * Compact card height removing extra bottom blank space
+            - **Audit Task & Add New NC Screens**:
+              * Inline Closure During Audit form with modern Proof of Correction picker
+              * Diagonal-line status buttons, flush top-border section tags, and compact inline Photos row
+              * Advanced multi-line Observation editor with fixed text selection
+            - **Search, Review & Planning**:
+              * Multi-word AND search and multi-token highlight across titles, categories, and observations
+              * Compact Self Review header and 1-tap Planning filters with Date presets
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

@@ -212,7 +212,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
         elevation: 0,
         backgroundColor: Theme.of(context).brightness == Brightness.dark
             ? const Color(0xFF1E1E1E)
-            : Colors.white,
+            : Colors.transparent,
+        flexibleSpace: Theme.of(context).brightness == Brightness.dark
+            ? null
+            : Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFFE0F7FA), Color(0xFFE8F5E9)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  border: Border(
+                    bottom: BorderSide(color: Color(0xFFCCFBF1), width: 1),
+                  ),
+                ),
+              ),
         foregroundColor: Theme.of(context).brightness == Brightness.dark
             ? Colors.white
             : Colors.black,

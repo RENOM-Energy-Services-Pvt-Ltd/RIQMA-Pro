@@ -55,11 +55,11 @@ class AuditCard extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           color: Theme.of(context).cardColor,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: color.withValues(alpha: isDark ? 0.3 : 0.6), width: 2.5),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: color.withValues(alpha: isDark ? 0.65 : 0.85), width: 1.8),
           boxShadow: [
             BoxShadow(
-              color: color.withValues(alpha: isDark ? 0.02 : 0.08),
+              color: color.withValues(alpha: isDark ? 0.12 : 0.16),
               blurRadius: 10,
               offset: const Offset(0, 4),
             ),
@@ -68,7 +68,7 @@ class AuditCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: Stack(
           children: [
-            // Background Gradient Fill
+            // Background Polished Tint
             Positioned.fill(
               child: Container(
                 decoration: BoxDecoration(
@@ -76,18 +76,28 @@ class AuditCard extends StatelessWidget {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: [
-                      color.withValues(alpha: isDark ? 0.02 : 0.04),
-                      color.withValues(alpha: isDark ? 0.06 : 0.12),
+                      color.withValues(alpha: isDark ? 0.14 : 0.10),
+                      color.withValues(alpha: isDark ? 0.22 : 0.18),
                     ],
                   ),
                 ),
               ),
             ),
-            
+
+            // Solid left accent stripe
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: 4,
+              child: Container(color: color),
+            ),
+
             // Content
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
+              padding: const EdgeInsets.fromLTRB(14.0, 9.0, 12.0, 9.0),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
@@ -99,47 +109,47 @@ class AuditCard extends StatelessWidget {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 14,
+                            fontSize: 13.5,
                             fontWeight: FontWeight.bold,
                             color: Theme.of(context).colorScheme.onSurface,
-                            height: 1.2,
+                            height: 1.15,
                             letterSpacing: -0.2,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       _buildIndicatorTag(
                         pending == 0 ? 'COMPLETE' : '${(progress * 100).toInt()}%',
                         color,
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  
-                  // Stats Row - Wide rounded boxes
+                  const SizedBox(height: 6),
+
+                  // Stats Row - Solid polished pill badges
                   Row(
                     children: [
-                      Expanded(child: _buildPillStat('OK', ok, const Color(0xFF059669))),
+                      Expanded(child: _buildPillStat('OK', ok, const Color(0xFF047857))),
                       const SizedBox(width: 6),
-                      Expanded(child: _buildPillStat('NOK', notOk, const Color(0xFFDC2626))),
+                      Expanded(child: _buildPillStat('NOK', notOk, const Color(0xFFB91C1C))),
                       const SizedBox(width: 6),
-                      Expanded(child: _buildPillStat('P', pending, const Color(0xFFD97706))),
+                      Expanded(child: _buildPillStat('P', pending, const Color(0xFFB45309))),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  
+                  const SizedBox(height: 5),
+
                   // Progress Bar
                   ClipRRect(
                     borderRadius: BorderRadius.circular(3),
                     child: LinearProgressIndicator(
                       value: progress,
-                      backgroundColor: color.withValues(alpha: 0.15),
+                      backgroundColor: color.withValues(alpha: 0.22),
                       valueColor: AlwaysStoppedAnimation<Color>(color),
                       minHeight: 5,
                     ),
                   ),
                   if (onAddNewNc != null) ...[
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 5),
                     Row(
                       children: [
                         InkWell(
@@ -148,24 +158,24 @@ class AuditCard extends StatelessWidget {
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFD32F2F).withValues(alpha: isDark ? 0.2 : 0.08),
+                              color: const Color(0xFFD32F2F).withValues(alpha: isDark ? 0.25 : 0.14),
                               borderRadius: BorderRadius.circular(6),
                               border: Border.all(
-                                color: const Color(0xFFD32F2F).withValues(alpha: 0.35),
+                                color: const Color(0xFFD32F2F).withValues(alpha: 0.55),
                                 width: 1.0,
                               ),
                             ),
                             child: const Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.add_circle_outline_rounded, size: 11, color: Color(0xFFD32F2F)),
+                                Icon(Icons.add_circle_outline_rounded, size: 11, color: Color(0xFFB91C1C)),
                                 SizedBox(width: 3),
                                 Text(
                                   'Add New NC',
                                   style: TextStyle(
                                     fontSize: 9,
                                     fontWeight: FontWeight.bold,
-                                    color: Color(0xFFD32F2F),
+                                    color: Color(0xFFB91C1C),
                                   ),
                                 ),
                               ],
@@ -180,9 +190,9 @@ class AuditCard extends StatelessWidget {
                             child: Container(
                               padding: const EdgeInsets.all(4),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF1A237E).withValues(alpha: 0.08),
+                                color: const Color(0xFF1A237E).withValues(alpha: 0.14),
                                 borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: const Color(0xFF1A237E).withValues(alpha: 0.3)),
+                                border: Border.all(color: const Color(0xFF1A237E).withValues(alpha: 0.45)),
                               ),
                               child: const Icon(Icons.view_list_rounded, size: 14, color: Color(0xFF1A237E)),
                             ),
@@ -201,26 +211,25 @@ class AuditCard extends StatelessWidget {
 
   Widget _buildIndicatorTag(String text, Color color) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), // Reduced padding
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
+        color: color,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withValues(alpha: 0.3), width: 1),
       ),
       child: Text(
         text,
-        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color), // Reduced font size
+        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Colors.white),
       ),
     );
   }
 
   Widget _buildPillStat(String label, int count, Color statColor) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4), // Reduced from 8
+      padding: const EdgeInsets.symmetric(vertical: 4.5, horizontal: 4),
       decoration: BoxDecoration(
-        color: statColor.withValues(alpha: 0.15),
+        color: statColor.withValues(alpha: 0.20),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: statColor.withValues(alpha: 0.3), width: 1.0), // Thinner border
+        border: Border.all(color: statColor.withValues(alpha: 0.55), width: 1.0),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -228,9 +237,9 @@ class AuditCard extends StatelessWidget {
           Text(
             label,
             style: TextStyle(
-              fontSize: 9, // Reduced from 11
-              fontWeight: FontWeight.bold, // Switched from w900
-              color: statColor.withValues(alpha: 0.8),
+              fontSize: 9,
+              fontWeight: FontWeight.w800,
+              color: statColor,
               letterSpacing: -0.2,
             ),
           ),
@@ -238,8 +247,8 @@ class AuditCard extends StatelessWidget {
           Text(
             '$count',
             style: TextStyle(
-              fontSize: 12, // Reduced from 15
-              fontWeight: FontWeight.bold, // Switched from w900
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
               color: statColor,
             ),
           ),

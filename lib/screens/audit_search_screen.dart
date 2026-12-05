@@ -317,8 +317,11 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
       return;
     }
 
-    final queryWords =
-        trimmed.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final queryWords = trimmed
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toSet()
+        .toList();
 
     final scored = <_SearchableTask>[];
 
@@ -337,7 +340,51 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
       final refLower = task.referenceOfTask.toLowerCase();
       final refNorm = _normalize(task.referenceOfTask);
 
-      // 1. Normalized exact / start / contains match (Space & Punctuation Insensitive)
+      // Verify EVERY query token matches at least one searchable field (strict multi-word AND)
+      var matchedTokens = 0;
+      var wordsFoundInTitle = 0;
+
+      for (final word in queryWords) {
+        final wordNorm = _normalize(word);
+        var tokenMatched = false;
+
+        if (titleLower.contains(word) || (wordNorm.isNotEmpty && titleNorm.contains(wordNorm))) {
+          wordsFoundInTitle++;
+          score += 45;
+          tokenMatched = true;
+        }
+        if (_searchInObservations &&
+            (observationLower.contains(word) || (wordNorm.isNotEmpty && obsNorm.contains(wordNorm)))) {
+          score += 25;
+          tokenMatched = true;
+        }
+        if (subCatLower.contains(word) || (wordNorm.isNotEmpty && subCatNorm.contains(wordNorm))) {
+          score += 25;
+          tokenMatched = true;
+        }
+        if (mainCatLower.contains(word) || (wordNorm.isNotEmpty && mainCatNorm.contains(wordNorm))) {
+          score += 15;
+          tokenMatched = true;
+        }
+        if (refLower.contains(word) || (wordNorm.isNotEmpty && refNorm.contains(wordNorm))) {
+          score += 25;
+          tokenMatched = true;
+        }
+        if (descLower.contains(word) || (wordNorm.isNotEmpty && descNorm.contains(wordNorm))) {
+          score += 10;
+          tokenMatched = true;
+        }
+
+        if (tokenMatched) {
+          matchedTokens++;
+        }
+      }
+
+      if (matchedTokens < queryWords.length) {
+        continue;
+      }
+
+      // Bonus for exact / start / full-phrase normalized matches
       if (titleNorm == queryNorm) {
         score += 500;
       } else if (titleNorm.startsWith(queryNorm)) {
@@ -346,7 +393,6 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
         score += 150;
       }
 
-      // 2. Category & Reference match (e.g. "tower wtg" or "towerwtg")
       if (subCatNorm.contains(queryNorm)) {
         score += 120;
       }
@@ -356,43 +402,14 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
       if (refNorm.contains(queryNorm)) {
         score += 120;
       }
-
-      // 3. Observation match
-      if (_searchInObservations) {
-        if (obsNorm.contains(queryNorm)) {
-          score += 150;
-          if (obsNorm == queryNorm) score += 100;
-        }
+      if (_searchInObservations && obsNorm.contains(queryNorm)) {
+        score += 150;
+        if (obsNorm == queryNorm) score += 100;
       }
 
-      // 4. Per-word matching (tokenized for multiple words)
-      var wordsFoundInTitle = 0;
-      for (var word in queryWords) {
-        final wordNorm = _normalize(word);
-        if (titleLower.contains(word) || (wordNorm.isNotEmpty && titleNorm.contains(wordNorm))) {
-          wordsFoundInTitle++;
-          score += 40;
-        }
-        if (_searchInObservations && (observationLower.contains(word) || (wordNorm.isNotEmpty && obsNorm.contains(wordNorm)))) {
-          score += 20;
-        }
-        if (subCatLower.contains(word) || (wordNorm.isNotEmpty && subCatNorm.contains(wordNorm))) {
-          score += 20;
-        }
-        if (mainCatLower.contains(word) || (wordNorm.isNotEmpty && mainCatNorm.contains(wordNorm))) {
-          score += 15;
-        }
-        if (descLower.contains(word) || (wordNorm.isNotEmpty && descNorm.contains(wordNorm))) {
-          score += 10;
-        }
-        if (refLower.contains(word) || (wordNorm.isNotEmpty && refNorm.contains(wordNorm))) {
-          score += 25;
-        }
-      }
-
-      // Bonus if all query words found in title
+      // Bonus if all query words are found together in title
       if (wordsFoundInTitle == queryWords.length && queryWords.length > 1) {
-        score += 100;
+        score += 140;
       }
 
       if (score > 0) {
@@ -487,40 +504,76 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
     }
   }
 
-  /// Highlights matching portions in the text
-  List<TextSpan> _highlightMatches(String text, String query) {
-    if (query.isEmpty) {
+  /// Highlights all matching word tokens in the text (handles multiple words & overlaps).
+  List<TextSpan> _highlightMatches(String text, String query, {TextStyle? highlightStyle}) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty || text.isEmpty) {
       return [TextSpan(text: text)];
     }
 
-    final spans = <TextSpan>[];
+    final tokens = trimmed
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toSet()
+        .toList();
+    if (tokens.isEmpty) {
+      return [TextSpan(text: text)];
+    }
+
     final lowerText = text.toLowerCase();
-    final lowerQuery = query.toLowerCase();
-    var start = 0;
+    final intervals = <List<int>>[];
 
-    while (start < text.length) {
-      final index = lowerText.indexOf(lowerQuery, start);
-      if (index == -1) {
-        spans.add(TextSpan(text: text.substring(start)));
-        break;
+    for (final token in tokens) {
+      var start = 0;
+      while (start < lowerText.length) {
+        final index = lowerText.indexOf(token, start);
+        if (index == -1) break;
+        intervals.add([index, index + token.length]);
+        start = index + token.length;
       }
+    }
 
-      // Text before match
-      if (index > start) {
-        spans.add(TextSpan(text: text.substring(start, index)));
+    if (intervals.isEmpty) {
+      return [TextSpan(text: text)];
+    }
+
+    // Sort and merge overlapping/adjacent intervals
+    intervals.sort((a, b) => a[0] != b[0] ? a[0].compareTo(b[0]) : a[1].compareTo(b[1]));
+    final merged = <List<int>>[intervals.first];
+    for (var i = 1; i < intervals.length; i++) {
+      final current = intervals[i];
+      final last = merged.last;
+      if (current[0] <= last[1]) {
+        if (current[1] > last[1]) {
+          last[1] = current[1];
+        }
+      } else {
+        merged.add(current);
       }
+    }
 
-      // Matched portion
-      spans.add(TextSpan(
-        text: text.substring(index, index + query.length),
-        style: const TextStyle(
-          backgroundColor: Color(0x3300E5FF),
+    final effectiveStyle = highlightStyle ??
+        const TextStyle(
+          backgroundColor: Color(0x4D00E5FF),
           color: Color(0xFF0D47A1),
           fontWeight: FontWeight.bold,
-        ),
-      ));
+        );
 
-      start = index + query.length;
+    final spans = <TextSpan>[];
+    var cursor = 0;
+    for (final range in merged) {
+      if (range[0] > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, range[0])));
+      }
+      spans.add(TextSpan(
+        text: text.substring(range[0], range[1]),
+        style: effectiveStyle,
+      ));
+      cursor = range[1];
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor)));
     }
 
     return spans;
@@ -1005,12 +1058,17 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
                                 size: 13, color: Colors.blueGrey.shade400),
                             const SizedBox(width: 4),
                             Flexible(
-                              child: Text(
-                                '${task.mainCategoryName} › ${task.subCategoryName}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.blueGrey.shade600,
-                                  fontWeight: FontWeight.bold,
+                              child: RichText(
+                                text: TextSpan(
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.blueGrey.shade600,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  children: _highlightMatches(
+                                    '${task.mainCategoryName} › ${task.subCategoryName}',
+                                    _query,
+                                  ),
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

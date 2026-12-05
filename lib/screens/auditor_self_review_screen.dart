@@ -80,9 +80,9 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
       backgroundColor: const Color(0xFFF5F7FA),
       body: CustomScrollView(
         slivers: [
-          // ── App Bar ──
+          // ── App Bar (50% compact height, no "Review & Submit" text) ──
           SliverAppBar(
-            expandedHeight: 140, // Slightly reduced
+            toolbarHeight: 56,
             pinned: true,
             backgroundColor: const Color(0xFF00897B),
             foregroundColor: Colors.white,
@@ -94,50 +94,40 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
               systemNavigationBarColor: Colors.transparent,
               systemNavigationBarIconBrightness: Brightness.dark,
             ),
-            flexibleSpace: FlexibleSpaceBar(
-              centerTitle: false, // Ensure title doesn't crash with back button
-              titlePadding: const EdgeInsets.only(left: 56, bottom: 16),
-              title: const Text(
-                'Review & Submit',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  fontFamily: 'Outfit',
-                ),
-              ),
-              background: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFF00897B), Color(0xFF00695C)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
+            titleSpacing: 0,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  siteName,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'Outfit',
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                child: SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(56, 16, 16, 50), // Increased bottom padding to avoid title overlap
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          siteName,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16, // Slightly smaller
-                            fontWeight: FontWeight.w500,
-                            fontFamily: 'Outfit',
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          turbineName,
-                          style: const TextStyle(color: Colors.white60, fontSize: 13, fontFamily: 'Outfit'),
-                        ),
-                      ],
-                    ),
+                Text(
+                  turbineName,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    fontFamily: 'Outfit',
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+            flexibleSpace: Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Color(0xFF00897B), Color(0xFF00695C)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                 ),
               ),
             ),
