@@ -60,10 +60,10 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             ### RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - **Stale / De-linked Checklist Fix**:
-              * Enforced local `target_models` / `is_all_models` filtering in `AuditSubCategoriesScreen` legacy stream fallback so de-linked sub-categories never reappear
-              * Added a 2-minute TTL + silent background refresh to `AuditSearchScreen` cache so deleted or de-linked tasks are automatically cleared without restarting the app
-            - **Includes all v1.0.21 Duplicate Audit Prevention fixes** (deterministic submission IDs, double-tap locks, complete local draft cleanup, and offline commit hardening)
+            - **Task Screen Default Severity UI**:
+              * Show only non-empty `Aobs`, `MCF`, and `CF` entries in the Default Severity badge on `AuditTaskScreen` (hiding empty items instead of showing `-`)
+              * Reduced the Default Severity badge size (`fontSize: 10.0`, compact padding & spacing) for a cleaner layout
+            - **Includes all v1.0.22 & v1.0.21 fixes** (model filtering, search cache refresh, and duplicate audit prevention)
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

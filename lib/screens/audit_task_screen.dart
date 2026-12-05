@@ -1453,29 +1453,33 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     if (hasDefaultSeverity) {
       final isDark = Theme.of(context).brightness == Brightness.dark;
       final mutedColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
-      String fmt(String v) => v.isNotEmpty ? v : '-';
+      final severityParts = <String>[
+        if (aobs.isNotEmpty) 'Aobs: $aobs',
+        if (mcf.isNotEmpty) 'MCF: $mcf',
+        if (cf.isNotEmpty) 'CF: $cf',
+      ];
 
       widgets
-        ..add(const SizedBox(height: 12))
+        ..add(const SizedBox(height: 8))
         ..add(
           Align(
             alignment: Alignment.centerRight,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
                 color: isDark
                     ? Colors.white.withValues(alpha: 0.05)
                     : Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(6),
                 border: Border.all(
                   color: Theme.of(context).dividerColor.withValues(alpha: 0.2),
                 ),
               ),
               child: Text(
-                'Default Severity:  Aobs: ${fmt(aobs)}  •  MCF: ${fmt(mcf)}  •  CF: ${fmt(cf)}',
+                'Default Severity: ${severityParts.join('  •  ')}',
                 textAlign: TextAlign.right,
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 10.0,
                   color: mutedColor,
                   fontWeight: FontWeight.w500,
                 ),
