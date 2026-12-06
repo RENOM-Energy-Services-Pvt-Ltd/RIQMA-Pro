@@ -2,6 +2,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../oms/models/oms_user_profile.dart';
+import '../oms/screens/oms_review_queue_screen.dart';
+import '../oms/services/oms_nc_repository.dart';
 import '../screens/audit_details_screen.dart';
 import '../utils/canonical_schema.dart';
 
@@ -168,6 +171,9 @@ class HomeTab extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 18),
+
+                  // Pending NC Closures Banner for Auditor / Manager
+                  _buildPendingNcReviewBanner(context),
 
                   // Modern KPI Summary Grid
                   LayoutBuilder(
@@ -500,6 +506,94 @@ class HomeTab extends StatelessWidget {
     }
 
     return siteData;
+  }
+
+  Widget _buildPendingNcReviewBanner(BuildContext context) {
+    return FutureBuilder<OmsUserProfile>(
+      future: OmsUserProfile.resolveCurrentUser(),
+      builder: (context, profileSnap) {
+        final profile = profileSnap.data;
+        if (profile == null || profile.isOmsUser) {
+          return const SizedBox.shrink();
+        }
+        return StreamBuilder<int>(
+          stream: OmsNcRepository.instance.watchPendingActionCount(profile),
+          builder: (context, countSnap) {
+            final count = countSnap.data ?? 0;
+            if (count <= 0) return const SizedBox.shrink();
+            const color = Color(0xFF00897B);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: InkWell(
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => OmsReviewQueueScreen(userProfile: profile),
+                    ),
+                  );
+                },
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: color.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.fact_check_outlined,
+                          color: color,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '$count NC Closures Pending Verification',
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              profile.isManager
+                                  ? 'Tap to open Manager NC Approvals'
+                                  : 'Tap to verify OMS site closures',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(
+                        Icons.chevron_right_rounded,
+                        color: color,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Widget _buildMetricCard({

@@ -8,7 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 
-import 'dashboard_screen.dart';
+import 'core/auth/role_router_screen.dart';
+import 'core/auth/user_session_provider.dart';
 import 'firebase_options.dart';
 import 'providers/app_settings_provider.dart';
 import 'providers/theme_provider.dart';
@@ -80,6 +81,7 @@ Future<void> main() async {
       providers: [
         ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
         ChangeNotifierProvider<AppSettingsProvider>(create: (_) => AppSettingsProvider()),
+        ChangeNotifierProvider<UserSessionProvider>(create: (_) => UserSessionProvider()),
       ],
       child: MyApp(),
     ),
@@ -180,11 +182,19 @@ class AuthWrapper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isLoginInProgress = context.select<UserSessionProvider, bool>(
+      (provider) => provider.isLoginInProgress,
+    );
+
+    if (isLoginInProgress) {
+      return const LoginScreen();
+    }
+
     return ValueListenableBuilder<RenomUser?>(
       valueListenable: RenomAuthService.instance.userNotifier,
       builder: (context, renomUser, _) {
         if (renomUser != null && renomUser.jwtToken.isNotEmpty) {
-          return const DashboardScreen();
+          return const RoleRouterScreen();
         }
 
         return StreamBuilder<User?>(
@@ -196,7 +206,7 @@ class AuthWrapper extends StatelessWidget {
               );
             }
             if (snapshot.hasData && snapshot.data != null && !snapshot.data!.isAnonymous) {
-              return const DashboardScreen();
+              return const RoleRouterScreen();
             }
             return const LoginScreen();
           },

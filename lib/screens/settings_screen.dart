@@ -1,9 +1,13 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
+import '../core/auth/user_session_provider.dart';
+import '../core/design/app_design_tokens.dart';
+import '../core/design/clean_widgets.dart';
 import '../providers/app_settings_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/app_update_service.dart';
@@ -91,6 +95,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final themeProvider = Provider.of<ThemeProvider>(context);
     final appSettings = Provider.of<AppSettingsProvider>(context);
+    final session = context.watch<UserSessionProvider>().session;
+    final isManagement =
+        session != null && session.workspaceMode == AppWorkspaceMode.management;
 
     return Scaffold(
       appBar: AppBar(
@@ -115,7 +122,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 systemNavigationBarIconBrightness: Brightness.dark,
               ),
       ),
-      body: ListView(
+      body: isManagement
+          ? _buildManagementSettings(context, themeProvider, session)
+          : ListView(
         children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
@@ -202,6 +211,222 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildManagementSettings(
+    BuildContext context,
+    ThemeProvider themeProvider,
+    UserSession session,
+  ) {
+    final canManageRules = session.role == AppUserRole.admin ||
+        session.role == AppUserRole.superadmin;
+    final territory = session.hasAllStateAccess
+        ? 'All States'
+        : session.assignedState!;
+
+    return Container(
+      color: AppDesignTokens.canvas(context),
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppDesignTokens.cardSurface(context),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: AppDesignTokens.hairlineBorder(context),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        session.name,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppDesignTokens.primaryText(context),
+                        ),
+                      ),
+                    ),
+                    CleanStatusPill(
+                      label: session.roleLabel,
+                      tone: CleanBadgeTone.info,
+                      compact: true,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                CleanKeyValueGrid(
+                  columns: 2,
+                  items: [
+                    CleanKeyValue(label: 'Territory', value: territory),
+                    CleanKeyValue(
+                      label: 'Account',
+                      value: session.email.isNotEmpty
+                          ? session.email
+                          : session.username,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const CleanSectionHeader(title: 'Appearance'),
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+              color: AppDesignTokens.cardSurface(context),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: AppDesignTokens.hairlineBorder(context),
+              ),
+            ),
+            child: SwitchListTile(
+              title: const Text('Dark Mode'),
+              value: themeProvider.isDarkMode,
+              activeThumbColor: AppDesignTokens.primaryTeal,
+              onChanged: themeProvider.toggleTheme,
+            ),
+          ),
+          if (canManageRules) ...[
+            const SizedBox(height: 18),
+            const CleanSectionHeader(
+              title: 'Governance Rules',
+              trailingText: 'audit_configs',
+            ),
+            const SizedBox(height: 8),
+            _buildGovernanceRulesCard(context),
+          ],
+          const SizedBox(height: 18),
+          const CleanSectionHeader(title: 'About'),
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+              color: AppDesignTokens.cardSurface(context),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: AppDesignTokens.hairlineBorder(context),
+              ),
+            ),
+            child: Column(
+              children: [
+                ListTile(
+                  title: const Text('App Version'),
+                  trailing: Text(
+                    _appVersion,
+                    style: TextStyle(
+                      color: AppDesignTokens.mutedText(context),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  title: const Text('Check for Updates'),
+                  subtitle: const Text(
+                    'Find and install latest version directly',
+                  ),
+                  trailing: _isCheckingUpdate
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.chevron_right),
+                  onTap: _isCheckingUpdate ? null : _checkForUpdate,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGovernanceRulesCard(BuildContext context) {
+    final docRef = FirebaseFirestore.instance
+        .collection('audit_configs')
+        .doc('submission_rules');
+
+    const rules = <(String key, String label)>[
+      ('mandatory_photos', 'Mandatory Photos'),
+      ('mandatory_nc_category', 'Mandatory NC Category'),
+      ('mandatory_action_plan', 'Mandatory Action Plan'),
+      ('mandatory_root_cause', 'Mandatory Root Cause'),
+      ('mandatory_plan_date', 'Mandatory Plan Date'),
+      ('mandatory_pi_status', 'Mandatory PI Status'),
+    ];
+
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: docRef.snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const CleanEmptyState(
+            title: 'Unable to load rules',
+            subtitle: 'Check connection or Firestore permissions.',
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        final data = snapshot.data!.data() ?? <String, dynamic>{};
+
+        return Container(
+          decoration: BoxDecoration(
+            color: AppDesignTokens.cardSurface(context),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: AppDesignTokens.hairlineBorder(context),
+            ),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < rules.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                SwitchListTile(
+                  title: Text(
+                    rules[i].$2,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  value: data[rules[i].$1] == true,
+                  activeThumbColor: AppDesignTokens.primaryTeal,
+                  onChanged: (val) async {
+                    try {
+                      await docRef.set(
+                        <String, dynamic>{rules[i].$1: val},
+                        SetOptions(merge: true),
+                      );
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Failed to update rule: $e'),
+                            backgroundColor: Colors.red[800],
+                          ),
+                        );
+                      }
+                    }
+                  },
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }

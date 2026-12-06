@@ -3,7 +3,12 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:provider/provider.dart';
 
+import 'core/auth/user_session_provider.dart';
+import 'oms/models/oms_user_profile.dart';
+import 'oms/screens/oms_review_queue_screen.dart';
+import 'oms/services/oms_nc_repository.dart';
 import 'screens/activity_log_screen.dart';
 import 'screens/reports/auditor_reports_screen.dart';
 import 'screens/settings_screen.dart';
@@ -12,11 +17,11 @@ import 'services/app_update_service.dart';
 import 'services/audit_manager.dart';
 import 'services/renom_auth_service.dart';
 import 'services/sync_service.dart';
-import 'widgets/update_dialog.dart';
 import 'tabs/audit_tab.dart';
 import 'tabs/home_tab.dart';
 import 'tabs/planning_tab.dart';
 import 'widgets/flipkart_bottom_nav_bar.dart';
+import 'widgets/update_dialog.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -30,6 +35,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _assignedState;
   String? _userName;
   String? _userRole;
+  OmsUserProfile? _omsProfile;
   bool _isLoading = true;
 
   @override
@@ -39,11 +45,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // This prevents cross-contamination between audits
     AuditManager.instance.clearSession();
     _loadUserName();
+    _loadOmsProfile();
     _checkForStartupUpdate();
   }
 
+  Future<void> _loadOmsProfile() async {
+    try {
+      final profile = await OmsUserProfile.resolveCurrentUser();
+      if (mounted) {
+        setState(() => _omsProfile = profile);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _checkForStartupUpdate() async {
-    await Future.delayed(const Duration(seconds: 3));
+    await Future<void>.delayed(const Duration(seconds: 3));
     if (!mounted) return;
     try {
       final info = await AppUpdateService.instance.checkForUpdate();
@@ -174,6 +190,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         actionType: 'LOGOUT',
         description: 'User ${_userName ?? 'Unknown'} logged out',
       );
+      if (context.mounted) {
+        await context.read<UserSessionProvider>().clearSession();
+      }
       await RenomAuthService.instance.logout();
       // Navigation is handled by ValueListenableBuilder in main.dart
     }
@@ -268,6 +287,56 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
         actions: [
+          if (_omsProfile != null)
+            StreamBuilder<int>(
+              stream: OmsNcRepository.instance.watchPendingActionCount(_omsProfile!),
+              builder: (context, countSnap) {
+                final pendingCount = countSnap.data ?? 0;
+                return IconButton(
+                  tooltip: _omsProfile!.isManager
+                      ? 'Manager NC Approvals'
+                      : 'Auditor NC Verification',
+                  icon: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      const Icon(Icons.fact_check_outlined),
+                      if (pendingCount > 0)
+                        Positioned(
+                          right: -6,
+                          top: -6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4.5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFD32F2F),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              pendingCount > 99 ? '99+' : '$pendingCount',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            OmsReviewQueueScreen(userProfile: _omsProfile!),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.notifications_outlined),
             onPressed: () {

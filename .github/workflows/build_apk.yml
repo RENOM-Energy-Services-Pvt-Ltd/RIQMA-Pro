@@ -60,12 +60,11 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - Custom lightweight camera with zoom, flash toggle, and autofocus
-            - Timestamp and GPS coordinates stamped on captured photos (bottom-right)
-            - High-clarity compressed photos with much smaller file size
-            - Tap any attached photo to open full-screen with zoom
-            - Auto-save for Observation notes and Audit Closure (removed Done and Save Closure buttons)
-            - Removed duplicate Photos label on task screen
+            - OMS Team module with automatic role-based routing for Site Engineer (L1) and Site Incharge (L2)
+            - 4-stage NC Closure & Verification cycle (Engineer -> Site Incharge -> Auditor -> Manager) with dual rework routing
+            - Task-Screen-style NC Closure workspace with offline draft auto-save, proof photos, and Before/After comparison
+            - OMS NC Dashboard, Quality Scorecards, and QMS Tools placeholder
+            - Manager & Auditor live NC pending verification queues and push notifications
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

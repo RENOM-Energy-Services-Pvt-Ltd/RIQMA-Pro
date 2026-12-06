@@ -69,6 +69,41 @@ function buildNotificationMessage(logData) {
       body = `${userName} has added a new plan for ${siteDisplayName} at ${formattedTime}`;
       break;
 
+    case "NC_CLOSURE_SUBMITTED":
+      title = "NC Closure Submitted";
+      body = `${userName} submitted NC closure for ${turbineDisplayName} (${siteDisplayName}) for Site Incharge review at ${formattedTime}`;
+      break;
+
+    case "NC_INCHARGE_APPROVED":
+      title = "NC Approved by Site Incharge";
+      body = `${userName} approved NC closure for ${turbineDisplayName} (${siteDisplayName}) for Auditor verification at ${formattedTime}`;
+      break;
+
+    case "NC_INCHARGE_REJECTED":
+      title = "NC Returned for Rework";
+      body = `${userName} returned NC closure for ${turbineDisplayName} (${siteDisplayName}) to Site Engineer at ${formattedTime}`;
+      break;
+
+    case "NC_AUDITOR_VERIFIED":
+      title = "NC Verified by Auditor";
+      body = `${userName} verified NC closure for ${turbineDisplayName} (${siteDisplayName}) for Manager approval at ${formattedTime}`;
+      break;
+
+    case "NC_AUDITOR_REJECTED":
+      title = "NC Returned by Auditor";
+      body = `${userName} returned NC closure for ${turbineDisplayName} (${siteDisplayName}) for rework at ${formattedTime}`;
+      break;
+
+    case "NC_MANAGER_APPROVED":
+      title = "NC Final Approved";
+      body = `${userName} completed final approval for NC closure on ${turbineDisplayName} (${siteDisplayName}) at ${formattedTime}`;
+      break;
+
+    case "NC_MANAGER_REJECTED":
+      title = "NC Returned by Manager";
+      body = `${userName} returned NC closure for ${turbineDisplayName} (${siteDisplayName}) for rework at ${formattedTime}`;
+      break;
+
     default:
       // Don't send notifications for other action types (LOGIN, LOGOUT, etc.)
       return null;
@@ -121,16 +156,35 @@ exports.sendAuditNotification = onDocumentCreated(
 
       console.log(`Found ${managersSnapshot.size} manager(s)`);
 
-      // 2. Fetch the auditor's FCM token (who performed the action)
-      if (logData.userId) {
-        const auditorDoc = await db.collection("users").doc(logData.userId).get();
+      // 2. Fetch the auditor's FCM token (who performed the action or audited the turbine)
+      const targetAuditorId = logData.metadata?.auditorId || logData.userId;
+      if (targetAuditorId) {
+        const auditorDoc = await db.collection("users").doc(targetAuditorId).get();
         if (auditorDoc.exists) {
           const auditorData = auditorDoc.data();
           if (auditorData.fcmToken) {
             tokens.add(auditorData.fcmToken);
-            console.log("Added auditor's token for self-notification");
+            console.log("Added auditor token");
           }
         }
+      }
+
+      // 3. For NC workflow events, also notify Site OMS team members for this site
+      if (logData.actionType && logData.actionType.startsWith("NC_")) {
+        const siteName = (logData.metadata?.siteName || "").trim().toLowerCase();
+        const omsUsersSnap = await db
+          .collection("users")
+          .where("team_type", "==", "site_oms")
+          .get();
+
+        omsUsersSnap.forEach((doc) => {
+          const u = doc.data();
+          if (!u.fcmToken) return;
+          const uSite = (u.assigned_site || "").trim().toLowerCase();
+          if (!siteName || !uSite || uSite === siteName || uSite.includes(siteName) || siteName.includes(uSite)) {
+            tokens.add(u.fcmToken);
+          }
+        });
       }
 
       // Convert Set to Array

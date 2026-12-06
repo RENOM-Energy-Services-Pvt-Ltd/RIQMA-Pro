@@ -19,6 +19,65 @@ class CanonicalSchema {
   static const String ncCategory = 'nc_category';
   static const String referenceName = 'reference_name';
 
+  // 4-stage OMS NC Closure workflow fields
+  static const String closureWorkflowStage = 'closure_workflow_stage';
+  static const String workflowHistory = 'workflow_history';
+  static const String reworkTarget = 'rework_target';
+  static const String returnReason = 'return_reason';
+  static const String returnedByName = 'returned_by_name';
+  static const String returnedByRole = 'returned_by_role';
+  static const String returnedAt = 'returned_at';
+  static const String assignedEngineerId = 'assigned_engineer_id';
+  static const String assignedEngineerName = 'assigned_engineer_name';
+  static const String engineerSubmittedBy = 'engineer_submitted_by';
+  static const String engineerSubmittedById = 'engineer_submitted_by_id';
+  static const String engineerSubmittedAt = 'engineer_submitted_at';
+  static const String inchargeReviewedBy = 'incharge_reviewed_by';
+  static const String inchargeReviewedById = 'incharge_reviewed_by_id';
+  static const String inchargeReviewedAt = 'incharge_reviewed_at';
+  static const String inchargeRemark = 'incharge_remark';
+  static const String auditorVerifiedBy = 'auditor_verified_by';
+  static const String auditorVerifiedById = 'auditor_verified_by_id';
+  static const String auditorVerifiedAt = 'auditor_verified_at';
+  static const String auditorRemark = 'auditor_remark';
+  static const String managerApprovedBy = 'manager_approved_by';
+  static const String managerApprovedById = 'manager_approved_by_id';
+  static const String managerApprovedAt = 'manager_approved_at';
+  static const String managerRemark = 'manager_remark';
+  static const String piStatus = 'pi_status';
+  static const String piNumber = 'pi_number';
+  static const String isMaterialRelated = 'is_material_related';
+
+  static String readWorkflowStage(Map<String, dynamic> map) {
+    final raw = firstNonEmpty([
+      map[closureWorkflowStage],
+      map['workflow_stage'],
+    ]).toLowerCase();
+
+    switch (raw) {
+      case 'open':
+      case 'rework_engineer':
+      case 'rework_incharge':
+      case 'pending_site_incharge':
+      case 'pending_auditor':
+      case 'pending_manager':
+      case 'closed_approved':
+        return raw;
+      case 'rework_required':
+        final target = firstNonEmpty([map[reworkTarget]]).toLowerCase();
+        return target == 'incharge' ? 'rework_incharge' : 'rework_engineer';
+      case 'closed':
+      case 'approved':
+        return 'closed_approved';
+    }
+
+    final legacyStatus = firstNonEmpty([map['closure_status']]).toLowerCase();
+    if (map['is_corrected'] == true || legacyStatus == 'closed') {
+      return 'closed_approved';
+    }
+    return 'open';
+  }
+
   static String firstNonEmpty(Iterable<dynamic> values) {
     for (final v in values) {
       if (v == null) continue;

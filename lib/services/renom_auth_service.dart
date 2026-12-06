@@ -10,8 +10,9 @@ class RenomUser {
   final String name;
   final String username;
   final String email;
-  final String role; // 'manager', 'auditor'
-  final String rawRole; // 'superadmin', 'admin', 'auditor', etc.
+  final String role; // 'manager', 'auditor', 'engineer', 'incharge'
+  final String rawRole; // 'superadmin', 'admin', 'auditor', 'engineer', 'incharge', etc.
+  final String roleDisplay;
   final String empCode;
   final String department;
   final String designation;
@@ -19,6 +20,7 @@ class RenomUser {
   final String locationName;
   final String jwtToken;
   final String assignedState;
+  final String assignedSite;
   final String teamType;
 
   RenomUser({
@@ -36,12 +38,24 @@ class RenomUser {
     required this.jwtToken,
     required this.assignedState,
     required this.teamType,
+    this.roleDisplay = '',
+    this.assignedSite = '',
   });
 
   bool get isSuperAdmin => rawRole.toLowerCase() == 'superadmin';
   bool get isAdmin => rawRole.toLowerCase() == 'admin';
   bool get isManager => role.toLowerCase() == 'manager';
   bool get isAuditor => role.toLowerCase() == 'auditor';
+  bool get isSiteEngineer {
+    final r = role.toLowerCase();
+    return r == 'engineer' || r == 'site_engineer';
+  }
+  bool get isSiteIncharge {
+    final r = role.toLowerCase();
+    return r == 'incharge' || r == 'site_incharge';
+  }
+  bool get isOmsTeam =>
+      teamType.toLowerCase() == 'site_oms' || isSiteEngineer || isSiteIncharge;
 
   Map<String, dynamic> toJson() => {
         'docId': docId,
@@ -50,6 +64,7 @@ class RenomUser {
         'email': email,
         'role': role,
         'rawRole': rawRole,
+        'roleDisplay': roleDisplay,
         'empCode': empCode,
         'department': department,
         'designation': designation,
@@ -57,6 +72,7 @@ class RenomUser {
         'locationName': locationName,
         'jwtToken': jwtToken,
         'assignedState': assignedState,
+        'assignedSite': assignedSite,
         'teamType': teamType,
       };
 
@@ -67,6 +83,7 @@ class RenomUser {
         email: json['email']?.toString() ?? '',
         role: json['role']?.toString() ?? 'auditor',
         rawRole: json['rawRole']?.toString() ?? json['role']?.toString() ?? 'auditor',
+        roleDisplay: json['roleDisplay']?.toString() ?? '',
         empCode: json['empCode']?.toString() ?? '',
         department: json['department']?.toString() ?? '',
         designation: json['designation']?.toString() ?? '',
@@ -74,6 +91,7 @@ class RenomUser {
         locationName: json['locationName']?.toString() ?? '',
         jwtToken: json['jwtToken']?.toString() ?? '',
         assignedState: json['assignedState']?.toString() ?? 'All',
+        assignedSite: json['assignedSite']?.toString() ?? '',
         teamType: json['teamType']?.toString() ?? 'auditor',
       );
 }
@@ -97,7 +115,7 @@ class RenomAuthService {
       final prefs = await SharedPreferences.getInstance();
       final userJson = prefs.getString(_userPrefKey);
       if (userJson != null && userJson.isNotEmpty) {
-        final Map<String, dynamic> map =
+        final map =
             Map<String, dynamic>.from(jsonDecode(userJson) as Map);
         _currentUser = RenomUser.fromJson(map);
         userNotifier.value = _currentUser;
@@ -112,32 +130,61 @@ class RenomAuthService {
           }
         }
 
-        // Verify if Firestore users collection has a specific assigned_state
+        // Verify if Firestore users collection has updated role, site, or assigned_state
         try {
-          final querySnap = await FirebaseFirestore.instance
+          var querySnap = await FirebaseFirestore.instance
               .collection('users')
               .where('email', isEqualTo: _currentUser!.email)
               .limit(1)
               .get();
+          if (querySnap.docs.isEmpty && _currentUser!.empCode.isNotEmpty) {
+            querySnap = await FirebaseFirestore.instance
+                .collection('users')
+                .where('employee_id', isEqualTo: _currentUser!.empCode)
+                .limit(1)
+                .get();
+          }
           if (querySnap.docs.isNotEmpty) {
             final fData = querySnap.docs.first.data();
-            final fState = fData['assigned_state']?.toString().trim();
-            if (fState != null && fState.isNotEmpty && fState.toLowerCase() != 'all' && fState != _currentUser!.assignedState) {
+            final fState = fData['assigned_state']?.toString().trim() ?? '';
+            final fSite = fData['assigned_site']?.toString().trim() ?? '';
+            final fRole = fData['role']?.toString().trim().toLowerCase() ?? '';
+            final fRoleDisplay = fData['role_display']?.toString().trim() ?? '';
+            final fTeamType = fData['team_type']?.toString().trim() ?? '';
+            final fName = fData['name']?.toString().trim() ?? '';
+
+            final resolvedState = (fState.isNotEmpty && fState.toLowerCase() != 'all')
+                ? fState
+                : _currentUser!.assignedState;
+            final resolvedSite = fSite.isNotEmpty ? fSite : _currentUser!.assignedSite;
+            final resolvedRole = fRole.isNotEmpty ? fRole : _currentUser!.role;
+            final resolvedTeamType = fTeamType.isNotEmpty ? fTeamType : _currentUser!.teamType;
+            final resolvedRoleDisplay = fRoleDisplay.isNotEmpty ? fRoleDisplay : _currentUser!.roleDisplay;
+            final resolvedName = fName.isNotEmpty ? fName : _currentUser!.name;
+
+            if (resolvedState != _currentUser!.assignedState ||
+                resolvedSite != _currentUser!.assignedSite ||
+                resolvedRole != _currentUser!.role ||
+                resolvedTeamType != _currentUser!.teamType ||
+                resolvedRoleDisplay != _currentUser!.roleDisplay ||
+                resolvedName != _currentUser!.name) {
               final updated = RenomUser(
                 docId: _currentUser!.docId,
-                name: _currentUser!.name,
+                name: resolvedName,
                 username: _currentUser!.username,
                 email: _currentUser!.email,
-                role: _currentUser!.role,
+                role: resolvedRole,
                 rawRole: _currentUser!.rawRole,
+                roleDisplay: resolvedRoleDisplay,
                 empCode: _currentUser!.empCode,
                 department: _currentUser!.department,
                 designation: _currentUser!.designation,
                 locationId: _currentUser!.locationId,
                 locationName: _currentUser!.locationName,
                 jwtToken: _currentUser!.jwtToken,
-                assignedState: fState,
-                teamType: _currentUser!.teamType,
+                assignedState: resolvedState,
+                assignedSite: resolvedSite,
+                teamType: resolvedTeamType,
               );
               _currentUser = updated;
               userNotifier.value = updated;
@@ -171,26 +218,26 @@ class RenomAuthService {
     );
 
     if (response.statusCode == 200) {
-      final Map<String, dynamic> data =
+      final data =
           Map<String, dynamic>.from(jsonDecode(response.body) as Map);
 
-      final String docId = data['_DocId']?.toString() ?? '';
-      final String firstName = (data['_fristname']?.toString() ?? '').trim();
-      final String lastName = (data['_lastname']?.toString() ?? '').trim();
-      final String fullName = ('$firstName $lastName').trim().isNotEmpty
-          ? ('$firstName $lastName').trim()
+      final docId = data['_DocId']?.toString() ?? '';
+      final firstName = (data['_fristname']?.toString() ?? '').trim();
+      final lastName = (data['_lastname']?.toString() ?? '').trim();
+      final fullName = '$firstName $lastName'.trim().isNotEmpty
+          ? '$firstName $lastName'.trim()
           : (data['_username']?.toString() ?? username);
 
-      final String email = data['_mailid']?.toString() ?? '';
-      final String roleName = (data['_rolename']?.toString() ?? 'auditor').toLowerCase();
-      final String token = data['jwtToken']?.toString() ?? '';
-      final String empCode = data['_empcode']?.toString() ?? '';
-      final String dept = data['_deptname']?.toString() ?? '';
-      final String desig = data['_desgination']?.toString() ?? '';
-      final String locId = data['_locationid']?.toString() ?? '';
-      final String locName = data['_locationname']?.toString() ?? '';
+      final email = data['_mailid']?.toString() ?? '';
+      final roleName = (data['_rolename']?.toString() ?? 'auditor').toLowerCase();
+      final token = data['jwtToken']?.toString() ?? '';
+      final empCode = data['_empcode']?.toString() ?? '';
+      final dept = data['_deptname']?.toString() ?? '';
+      final desig = data['_desgination']?.toString() ?? '';
+      final locId = data['_locationid']?.toString() ?? '';
+      final locName = data['_locationname']?.toString() ?? '';
 
-      final String apiState = (data['_statename'] ??
+      final apiState = (data['_statename'] ??
               data['statename'] ??
               data['_state'] ??
               data['state'] ??
@@ -199,40 +246,86 @@ class RenomAuthService {
           .toString()
           .trim();
 
-      String assignedState = apiState.isNotEmpty
+      var assignedState = apiState.isNotEmpty
           ? apiState
           : (locName.isNotEmpty ? locName : 'All');
+      var assignedSite = locName;
+      var firestoreRole = '';
+      var firestoreRoleDisplay = '';
+      var firestoreTeamType = '';
+      var resolvedName = fullName;
 
-      // Check Firestore users collection to see if user has an assigned_state configured
+      // Check Firestore users collection for role, team_type, assigned_site, assigned_state
       try {
-        final userSnap = await FirebaseFirestore.instance
+        var userSnap = await FirebaseFirestore.instance
             .collection('users')
             .where('email', isEqualTo: email)
             .limit(1)
             .get();
+        if (userSnap.docs.isEmpty && empCode.isNotEmpty) {
+          userSnap = await FirebaseFirestore.instance
+              .collection('users')
+              .where('employee_id', isEqualTo: empCode)
+              .limit(1)
+              .get();
+        }
         if (userSnap.docs.isNotEmpty) {
-          final fState = userSnap.docs.first.data()['assigned_state']?.toString().trim();
-          if (fState != null && fState.isNotEmpty && fState.toLowerCase() != 'all') {
+          final fData = userSnap.docs.first.data();
+          final fState = fData['assigned_state']?.toString().trim() ?? '';
+          if (fState.isNotEmpty && fState.toLowerCase() != 'all') {
             assignedState = fState;
+          }
+          final fSite = fData['assigned_site']?.toString().trim() ?? '';
+          if (fSite.isNotEmpty) {
+            assignedSite = fSite;
+          }
+          firestoreRole = fData['role']?.toString().trim().toLowerCase() ?? '';
+          firestoreRoleDisplay = fData['role_display']?.toString().trim() ?? '';
+          firestoreTeamType = fData['team_type']?.toString().trim() ?? '';
+          final fName = fData['name']?.toString().trim() ?? '';
+          if (fName.isNotEmpty) {
+            resolvedName = fName;
           }
         }
       } catch (_) {}
 
-      // Normalize role for RIQMA app
-      String normalizedRole = 'auditor';
-      if (roleName == 'superadmin' || roleName == 'admin' || roleName == 'manager') {
+      // Normalize role for RIQMA app, preserving OMS roles ('engineer', 'incharge')
+      var normalizedRole = 'auditor';
+      if (firestoreRole == 'engineer' ||
+          firestoreRole == 'site_engineer' ||
+          roleName == 'engineer' ||
+          roleName == 'site_engineer') {
+        normalizedRole = 'engineer';
+      } else if (firestoreRole == 'incharge' ||
+          firestoreRole == 'site_incharge' ||
+          roleName == 'incharge' ||
+          roleName == 'site_incharge') {
+        normalizedRole = 'incharge';
+      } else if (firestoreRole == 'manager' ||
+          firestoreRole == 'admin' ||
+          firestoreRole == 'superadmin' ||
+          roleName == 'superadmin' ||
+          roleName == 'admin' ||
+          roleName == 'manager') {
         normalizedRole = 'manager';
-      } else {
-        normalizedRole = 'auditor';
+      } else if (firestoreRole.isNotEmpty) {
+        normalizedRole = firestoreRole;
       }
+
+      final resolvedTeamType = firestoreTeamType.isNotEmpty
+          ? firestoreTeamType
+          : ((normalizedRole == 'engineer' || normalizedRole == 'incharge')
+              ? 'site_oms'
+              : 'auditor');
 
       final user = RenomUser(
         docId: docId,
-        name: fullName,
+        name: resolvedName,
         username: data['_username']?.toString() ?? username,
         email: email,
         role: normalizedRole,
         rawRole: roleName,
+        roleDisplay: firestoreRoleDisplay,
         empCode: empCode,
         department: dept,
         designation: desig,
@@ -240,7 +333,8 @@ class RenomAuthService {
         locationName: locName,
         jwtToken: token,
         assignedState: assignedState,
-        teamType: 'auditor',
+        assignedSite: assignedSite,
+        teamType: resolvedTeamType,
       );
 
       _currentUser = user;

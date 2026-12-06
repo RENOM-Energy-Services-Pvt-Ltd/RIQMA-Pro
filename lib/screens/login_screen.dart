@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:provider/provider.dart';
 
+import '../../core/auth/user_session_provider.dart';
 import '../services/activity_log_service.dart';
 import '../services/renom_auth_service.dart';
 
@@ -25,6 +27,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isButtonPressed = false;
   bool _isButtonHovered = false;
   String _appVersion = '';
+  AppWorkspaceMode _selectedMode = AppWorkspaceMode.auditor;
 
   @override
   void initState() {
@@ -65,6 +68,9 @@ class _LoginScreenState extends State<LoginScreen> {
       _isLoading = true;
     });
 
+    final sessionProvider = context.read<UserSessionProvider>()
+      ..beginLoginAttempt();
+
     try {
       final email = _resolveEmail(username);
 
@@ -84,12 +90,34 @@ class _LoginScreenState extends State<LoginScreen> {
         // Optional portal sync
       }
 
+      // Resolve role & enforce selected workspace mode
+      final session = await sessionProvider.resolveAndLoadSession(
+        requestedMode: _selectedMode,
+      );
+
       // Log successful login
       await ActivityLogService.instance.logActivity(
         actionType: 'LOGIN',
-        description: 'User $username logged in',
-        metadata: {'loginMethod': 'email'},
+        description: 'User $username (${session?.roleLabel ?? 'AUDITOR'}) logged in',
+        metadata: {
+          'loginMethod': 'email',
+          'workspaceMode': session?.workspaceMode.name ?? _selectedMode.name,
+        },
       );
+    } on UnauthorizedWorkspaceException catch (authzErr) {
+      await RenomAuthService.instance.logout();
+      try {
+        await FirebaseAuth.instance.signOut();
+      } catch (_) {}
+      await sessionProvider.clearSession();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(authzErr.message),
+            backgroundColor: Colors.red[800],
+          ),
+        );
+      }
     } on FirebaseAuthException catch (firebaseErr) {
       // 2. Fallback to Renom Server Portal Authentication
       var renomSuccess = false;
@@ -98,12 +126,34 @@ class _LoginScreenState extends State<LoginScreen> {
           username: username,
           password: password,
         );
+        final session = await sessionProvider.resolveAndLoadSession(
+          requestedMode: _selectedMode,
+        );
         renomSuccess = true;
         await ActivityLogService.instance.logActivity(
           actionType: 'LOGIN',
-          description: 'User ${user.username} (${user.role}) logged in via Renom Server',
-          metadata: {'loginMethod': 'renom_server_api', 'empCode': user.empCode},
+          description: 'User ${user.username} (${session?.roleLabel ?? user.role}) logged in via Renom Server',
+          metadata: {
+            'loginMethod': 'renom_server_api',
+            'empCode': user.empCode,
+            'workspaceMode': session?.workspaceMode.name ?? _selectedMode.name,
+          },
         );
+      } on UnauthorizedWorkspaceException catch (authzErr) {
+        await RenomAuthService.instance.logout();
+        try {
+          await FirebaseAuth.instance.signOut();
+        } catch (_) {}
+        await sessionProvider.clearSession();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(authzErr.message),
+              backgroundColor: Colors.red[800],
+            ),
+          );
+        }
+        return;
       } catch (_) {}
 
       if (!renomSuccess && mounted) {
@@ -135,6 +185,7 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       }
     } finally {
+      sessionProvider.endLoginAttempt();
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -366,6 +417,78 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  Widget _buildWorkspaceModeSelector(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: isDark ? Colors.black26 : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+            ),
+          ),
+          child: Row(
+            children: [
+              _buildModeSegment(
+                label: 'Auditor',
+                mode: AppWorkspaceMode.auditor,
+                isDark: isDark,
+              ),
+              _buildModeSegment(
+                label: 'Management',
+                mode: AppWorkspaceMode.management,
+                isDark: isDark,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildModeSegment({
+    required String label,
+    required AppWorkspaceMode mode,
+    required bool isDark,
+  }) {
+    final isSelected = _selectedMode == mode;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _isLoading
+            ? null
+            : () {
+                setState(() {
+                  _selectedMode = mode;
+                });
+              },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(
+            color: isSelected ? _primaryTeal : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+              color: isSelected
+                  ? Colors.white
+                  : (isDark ? Colors.white70 : const Color(0xFF475569)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -459,7 +582,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                         : const Color(0xFF475569),
                                   ),
                                 ),
-                                const SizedBox(height: 28),
+                                const SizedBox(height: 22),
+                                _buildWorkspaceModeSelector(isDark),
+                                const SizedBox(height: 16),
                                 TextField(
                                   controller: _usernameController,
                                   textInputAction: TextInputAction.next,

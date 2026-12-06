@@ -344,7 +344,7 @@ class AuditDetailsScreen extends StatelessWidget {
               const Divider(height: 24),
               Row(
                 children: [
-                  const Icon(Icons.auto_awesome, color: Colors.green, size: 20),
+                  const Icon(Icons.verified_outlined, color: Colors.green, size: 20),
                   const SizedBox(width: 8),
                   const Text(
                     'Closure During Audit',

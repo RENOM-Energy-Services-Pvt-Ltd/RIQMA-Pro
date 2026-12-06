@@ -10,8 +10,13 @@ import '../widgets/searchable_dropdown.dart';
 
 class AddPlanningScreen extends StatefulWidget {
   final String? assignedState;
+  final bool autoApprove;
 
-  const AddPlanningScreen({super.key, this.assignedState});
+  const AddPlanningScreen({
+    super.key,
+    this.assignedState,
+    this.autoApprove = false,
+  });
 
   @override
   State<AddPlanningScreen> createState() => _AddPlanningScreenState();
@@ -190,7 +195,14 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
         'number_of_turbines': 1,
 
         // 5. Status
-        'status': 'pending_approval',
+        'status': widget.autoApprove ? 'approved' : 'pending_approval',
+        if (widget.autoApprove) ...{
+          'admin_status': 'approved',
+          'manager_status': 'approved',
+          'approved_by': auditorId,
+          'approved_by_name': actualName,
+          'approved_at': FieldValue.serverTimestamp(),
+        },
       });
 
       // Log plan creation event
@@ -210,8 +222,12 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Plan submitted for approval'), 
+          SnackBar(
+            content: Text(
+              widget.autoApprove
+                  ? 'Approved plan added'
+                  : 'Plan submitted for approval',
+            ),
             backgroundColor: Colors.green,
           ),
         );
