@@ -60,10 +60,10 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - Fixed continuous white screen loading on app startup
-            - Added non-blocking startup session restore and safe role-router fallback
-            - Management workspace for Manager, Admin, and SuperAdmin (Audit Review, Approve, Correction, MIS Sync, Analytics, Planning Approval, QMS Tools)
-            - OMS Team 4-stage NC Closure & Verification workflow
+            - Unified Firebase Storage folder hierarchy (Audit Images/<State>/<Site>/<Turbine>_<Month>_<Year>/{NC Observation Images, NC Closure Images})
+            - Unique Audit ID (AUD-...) and ordered Reference -> Main Category -> Task NC Unique ID (NC-...) generation for Not OK points
+            - OMS Site Team NC closure image storage alignment and automatic old Storage photo cleanup on replace/delete
+            - Startup performance and stability improvements
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false
