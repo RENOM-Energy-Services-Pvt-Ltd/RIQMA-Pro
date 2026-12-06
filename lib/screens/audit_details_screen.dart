@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../services/audit_nc_id_service.dart';
 import '../utils/canonical_schema.dart';
 
 class AuditDetailsScreen extends StatelessWidget {
@@ -19,11 +20,19 @@ class AuditDetailsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final allTasks = auditData.entries.toList();
-    // Filter for only NCs (Not OK items)
+    // Filter for only NCs (Not OK items) and sort strictly by NC Unique ID order
     final ncTasks = allTasks.where((entry) {
       final data = entry.value as Map<String, dynamic>;
-      return data['status'] == 'Not OK';
-    }).toList();
+      return CanonicalSchema.isGenuineNcTask(data);
+    }).toList()
+      ..sort((a, b) {
+        final ma = a.value as Map<String, dynamic>;
+        final mb = b.value as Map<String, dynamic>;
+        return AuditNcIdService.compareNcIdsForAudit(
+          CanonicalSchema.readNcUniqueId(ma),
+          CanonicalSchema.readNcUniqueId(mb),
+        );
+      });
 
     final dateStr = timestamp != null
         ? DateFormat('dd MMM yyyy, hh:mm a').format(timestamp!.toDate())
@@ -126,6 +135,7 @@ class AuditDetailsScreen extends StatelessWidget {
     // Manager Feedback Fields
     final adminStatus = taskData['admin_status'] as String?;
     final adminRemarks = taskData['admin_remarks'] as String?;
+    final ncUniqueId = CanonicalSchema.readNcUniqueId(taskData);
 
     Color statusColor = Colors.grey;
     if (status == 'OK') statusColor = Colors.green;
@@ -156,6 +166,28 @@ class AuditDetailsScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (ncUniqueId.isNotEmpty) ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF00897B).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            ncUniqueId,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF00695C),
+                            ),
+                          ),
+                        ),
+                      ],
                       Text(
                         question,
                         style: const TextStyle(

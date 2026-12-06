@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -72,7 +74,7 @@ Future<void> main() async {
 
   // 6. Clean any stale downloaded update APKs from cache (mobile only)
   if (!kIsWeb) {
-    AppUpdateService.instance.cleanOldApks();
+    unawaited(AppUpdateService.instance.cleanOldApks());
   }
 
   // 7. Run App
@@ -83,16 +85,17 @@ Future<void> main() async {
         ChangeNotifierProvider<AppSettingsProvider>(create: (_) => AppSettingsProvider()),
         ChangeNotifierProvider<UserSessionProvider>(create: (_) => UserSessionProvider()),
       ],
-      child: MyApp(),
+      child: const MyApp(),
     ),
   );
 }
 
 class MyApp extends StatelessWidget {
-  MyApp({super.key});
+  const MyApp({super.key});
 
   // Global Navigator Key for context-free navigation if needed
-  final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+  static final GlobalKey<NavigatorState> navigatorKey =
+      GlobalKey<NavigatorState>();
 
   Future<void> _initAppServices() async {
     // Parallelize initialization where possible
@@ -166,9 +169,12 @@ class MyApp extends StatelessWidget {
         initializationFuture: _initAppServices(),
         onComplete: () {
           // Navigate to Auth Wrapper using replacement to remove Splash from stack
-          Navigator.of(navigatorKey.currentContext!).pushReplacement(
-            MaterialPageRoute<void>(builder: (_) => const AuthWrapper()),
-          );
+          final navState = MyApp.navigatorKey.currentState;
+          if (navState != null) {
+            navState.pushReplacement(
+              MaterialPageRoute<void>(builder: (_) => const AuthWrapper()),
+            );
+          }
         },
       ),
     );
@@ -198,14 +204,16 @@ class AuthWrapper extends StatelessWidget {
         }
 
         return StreamBuilder<User?>(
+          initialData: FirebaseAuth.instance.currentUser,
           stream: FirebaseAuth.instance.authStateChanges(),
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Scaffold(
-                body: Center(child: CircularProgressIndicator()),
-              );
+            if (snapshot.connectionState == ConnectionState.waiting &&
+                !snapshot.hasData) {
+              return const RoleRouterScreen();
             }
-            if (snapshot.hasData && snapshot.data != null && !snapshot.data!.isAnonymous) {
+            if (snapshot.hasData &&
+                snapshot.data != null &&
+                !snapshot.data!.isAnonymous) {
               return const RoleRouterScreen();
             }
             return const LoginScreen();

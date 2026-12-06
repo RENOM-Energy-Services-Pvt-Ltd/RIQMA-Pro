@@ -72,6 +72,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _loadUserName() async {
+    final session = context.read<UserSessionProvider>().session;
+    if (session != null) {
+      if (mounted) {
+        setState(() {
+          _userRole = session.roleLabel.toLowerCase();
+          _assignedState = session.assignedState;
+          _userName = session.name;
+          _isLoading = false;
+        });
+      }
+      SyncService.instance.startSync();
+      return;
+    }
+
     final renomUser = RenomAuthService.instance.currentUser;
     if (renomUser != null) {
       String? assignedState;
@@ -82,20 +96,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
       // Check Firestore users collection to see if user has a specific assigned_state
       try {
-        QuerySnapshot userSnap = await FirebaseFirestore.instance
+        var userSnap = await FirebaseFirestore.instance
             .collection('users')
             .where('email', isEqualTo: renomUser.email)
             .limit(1)
-            .get();
+            .get()
+            .timeout(const Duration(seconds: 6));
         if (userSnap.docs.isEmpty && renomUser.username.isNotEmpty) {
           userSnap = await FirebaseFirestore.instance
               .collection('users')
               .where('username', isEqualTo: renomUser.username)
               .limit(1)
-              .get();
+              .get()
+              .timeout(const Duration(seconds: 6));
         }
         if (userSnap.docs.isNotEmpty) {
-          final fData = userSnap.docs.first.data() as Map<String, dynamic>;
+          final fData = userSnap.docs.first.data();
           final fState = fData['assigned_state']?.toString().trim();
           if (fState != null && fState.isNotEmpty && fState.toLowerCase() != 'all') {
             assignedState = fState;
@@ -124,7 +140,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final userDoc = await FirebaseFirestore.instance
             .collection('users')
             .doc(user.uid)
-            .get();
+            .get()
+            .timeout(const Duration(seconds: 6));
 
         if (userDoc.exists) {
           final data = userDoc.data() as Map<String, dynamic>;

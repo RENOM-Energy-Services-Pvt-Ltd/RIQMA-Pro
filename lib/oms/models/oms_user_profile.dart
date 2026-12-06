@@ -216,7 +216,10 @@ class OmsUserProfile {
       final usersRef = FirebaseFirestore.instance.collection('users');
 
       if (firebaseUser != null && !firebaseUser.isAnonymous) {
-        final doc = await usersRef.doc(firebaseUser.uid).get();
+        final doc = await usersRef
+            .doc(firebaseUser.uid)
+            .get()
+            .timeout(const Duration(seconds: 6));
         if (doc.exists && doc.data() != null) {
           return OmsUserProfile.fromFirestoreMap(
             doc.data()!,
@@ -228,8 +231,11 @@ class OmsUserProfile {
       }
 
       if (lookupEmail.isNotEmpty) {
-        final snap =
-            await usersRef.where('email', isEqualTo: lookupEmail).limit(1).get();
+        final snap = await usersRef
+            .where('email', isEqualTo: lookupEmail)
+            .limit(1)
+            .get()
+            .timeout(const Duration(seconds: 6));
         if (snap.docs.isNotEmpty) {
           final doc = snap.docs.first;
           return OmsUserProfile.fromFirestoreMap(
@@ -245,7 +251,8 @@ class OmsUserProfile {
         final snap = await usersRef
             .where('employee_id', isEqualTo: lookupEmpId)
             .limit(1)
-            .get();
+            .get()
+            .timeout(const Duration(seconds: 6));
         if (snap.docs.isNotEmpty) {
           final doc = snap.docs.first;
           return OmsUserProfile.fromFirestoreMap(

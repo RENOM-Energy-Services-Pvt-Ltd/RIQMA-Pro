@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/auth/user_session_provider.dart';
 import '../../services/activity_log_service.dart';
+import '../../services/audit_nc_id_service.dart';
 import '../../utils/canonical_schema.dart';
 import 'manager_mis_sync_service.dart';
 
@@ -82,6 +83,9 @@ class AuditTaskEntry {
   /// Task-level manager review comment.
   final String? adminRemarks;
 
+  /// Standardized hierarchical NC Unique ID (only present on Not OK checkpoints).
+  final String ncUniqueId;
+
   /// Creates an [AuditTaskEntry].
   const AuditTaskEntry({
     required this.key,
@@ -106,6 +110,7 @@ class AuditTaskEntry {
     required this.closurePhotos,
     required this.adminStatus,
     required this.adminRemarks,
+    this.ncUniqueId = '',
   });
 
   /// True when checkpoint failed.
@@ -282,9 +287,22 @@ class AuditSubmissionItem {
           closurePhotos: CanonicalSchema.readClosurePhotos(t),
           adminStatus: t['admin_status']?.toString().trim(),
           adminRemarks: t['admin_remarks']?.toString().trim(),
+          ncUniqueId: CanonicalSchema.readNcUniqueId(t),
         ),
       );
     }
+
+    tasks.sort((a, b) {
+      if (a.isNotOk != b.isNotOk) return a.isNotOk ? -1 : 1;
+      if (a.isNotOk && b.isNotOk) {
+        final cmp = AuditNcIdService.compareNcIdsForAudit(
+          a.ncUniqueId,
+          b.ncUniqueId,
+        );
+        if (cmp != 0) return cmp;
+      }
+      return a.key.compareTo(b.key);
+    });
 
     final summary = ManagerMisSyncService.computeScoreSummary(
       auditData: auditDataMap,

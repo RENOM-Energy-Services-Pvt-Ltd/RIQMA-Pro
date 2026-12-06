@@ -18,6 +18,12 @@ class CanonicalSchema {
   static const String subCategory = 'sub_category';
   static const String ncCategory = 'nc_category';
   static const String referenceName = 'reference_name';
+  static const String auditUniqueId = 'audit_unique_id';
+  static const String auditSeq = 'audit_seq';
+  static const String auditPeriodKey = 'audit_period_key';
+  static const String storageBasePath = 'storage_base_path';
+  static const String ncUniqueId = 'nc_unique_id';
+  static const String ncSortKey = 'nc_sort_key';
 
   // 4-stage OMS NC Closure workflow fields
   static const String closureWorkflowStage = 'closure_workflow_stage';
@@ -190,5 +196,65 @@ class CanonicalSchema {
     if (val is int) return DateTime.fromMillisecondsSinceEpoch(val);
     if (val is String) return DateTime.tryParse(val.trim());
     return null;
+  }
+
+  static String readReferenceName(Map<String, dynamic> map) => firstNonEmpty([
+        map[referenceName],
+        map['ref_name'],
+        map['referenceoftask'],
+      ]);
+
+  static String readCategory(Map<String, dynamic> map) => firstNonEmpty([
+        map[category],
+        map['main_category_name'],
+        map['main_category'],
+      ]);
+
+  static String readAuditUniqueId(Map<String, dynamic> map) => firstNonEmpty([
+        map[auditUniqueId],
+      ]);
+
+  static String readNcUniqueId(Map<String, dynamic> map) => firstNonEmpty([
+        map[ncUniqueId],
+      ]);
+
+  static String readStorageBasePath(Map<String, dynamic> map) => firstNonEmpty([
+        map[storageBasePath],
+      ]);
+
+  static bool isNotOkStatus(dynamic rawStatus) {
+    final s = (rawStatus ?? '').toString().trim().toLowerCase();
+    return s == 'not ok' || s == 'not_ok' || s == 'notok';
+  }
+
+  static bool isOkStatus(dynamic rawStatus) =>
+      (rawStatus ?? '').toString().trim().toLowerCase() == 'ok';
+
+  static bool isNaStatus(dynamic rawStatus) {
+    final s = (rawStatus ?? '').toString().trim().toLowerCase();
+    return s == 'na' || s == 'n/a' || s == 'not applicable';
+  }
+
+  static bool isGenuineNcTask(Map<dynamic, dynamic> task) =>
+      isNotOkStatus(task['status']);
+
+  static void clearNcFieldsFromTask(Map<String, dynamic> task) {
+    const keysToRemove = <String>[
+      ncUniqueId,
+      ncSortKey,
+      'ref_order',
+      'main_cat_order',
+      'task_seq',
+      ncCategory,
+      severity,
+      actionPlan,
+      rootCause,
+      closureRemark,
+      closureDate,
+      closurePhotos,
+    ];
+    for (final k in keysToRemove) {
+      task.remove(k);
+    }
   }
 }

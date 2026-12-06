@@ -418,9 +418,12 @@ class AuditManager with WidgetsBindingObserver {
   }
 
   /// Get draft metadata
-  Future<Map<String, dynamic>?> getDraftMetadata() async {
+  Future<Map<String, dynamic>?> getDraftMetadata({String? draftId}) async {
     final prefs = await SharedPreferences.getInstance();
-    final jsonString = prefs.getString(_metadataKey);
+    final key = (draftId != null && draftId.isNotEmpty)
+        ? 'audit_metadata_$draftId'
+        : _metadataKey;
+    final jsonString = prefs.getString(key);
     if (jsonString != null) {
       try {
         return json.decode(jsonString) as Map<String, dynamic>;
@@ -430,6 +433,34 @@ class AuditManager with WidgetsBindingObserver {
       }
     }
     return null;
+  }
+
+  /// Persists allocated audit identity (`audit_seq`, `audit_unique_id`,
+  /// `audit_period_key`, `audit_timestamp_ms`) in draft metadata so upload
+  /// retries keep identical sequence numbers and month/year folder names.
+  Future<void> saveDraftAuditIdentity({
+    String? draftId,
+    required int auditSeq,
+    required String auditUniqueId,
+    required String periodKey,
+    required int auditTimestampMs,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final effectiveDraftId = draftId ?? _currentDraftId ?? 'unplanned_draft';
+    final key = 'audit_metadata_$effectiveDraftId';
+    var meta = <String, dynamic>{};
+    final existing = prefs.getString(key);
+    if (existing != null && existing.isNotEmpty) {
+      try {
+        final decoded = json.decode(existing);
+        if (decoded is Map<String, dynamic>) meta = decoded;
+      } catch (_) {}
+    }
+    meta['audit_seq'] = auditSeq;
+    meta['audit_unique_id'] = auditUniqueId;
+    meta['audit_period_key'] = periodKey;
+    meta['audit_timestamp_ms'] = auditTimestampMs;
+    await prefs.setString(key, json.encode(meta));
   }
 
   /// Check if a draft exists

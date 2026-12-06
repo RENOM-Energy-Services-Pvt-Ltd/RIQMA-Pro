@@ -60,11 +60,10 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - OMS Team module with automatic role-based routing for Site Engineer (L1) and Site Incharge (L2)
-            - 4-stage NC Closure & Verification cycle (Engineer -> Site Incharge -> Auditor -> Manager) with dual rework routing
-            - Task-Screen-style NC Closure workspace with offline draft auto-save, proof photos, and Before/After comparison
-            - OMS NC Dashboard, Quality Scorecards, and QMS Tools placeholder
-            - Manager & Auditor live NC pending verification queues and push notifications
+            - Fixed continuous white screen loading on app startup
+            - Added non-blocking startup session restore and safe role-router fallback
+            - Management workspace for Manager, Admin, and SuperAdmin (Audit Review, Approve, Correction, MIS Sync, Analytics, Planning Approval, QMS Tools)
+            - OMS Team 4-stage NC Closure & Verification workflow
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

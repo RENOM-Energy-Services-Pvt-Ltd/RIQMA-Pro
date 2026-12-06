@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -109,7 +110,7 @@ class RenomAuthService {
 
   final ValueNotifier<RenomUser?> userNotifier = ValueNotifier<RenomUser?>(null);
 
-  /// Load cached user session from SharedPreferences
+  /// Load cached user session from SharedPreferences without blocking app launch.
   Future<RenomUser?> init() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -120,78 +121,9 @@ class RenomAuthService {
         _currentUser = RenomUser.fromJson(map);
         userNotifier.value = _currentUser;
 
-        // Maintain anonymous Firebase Auth during transition so remaining Firestore queries don't fail
-        if (FirebaseAuth.instance.currentUser == null) {
-          try {
-            await FirebaseAuth.instance.signInAnonymously();
-            debugPrint('RenomAuthService: Anonymously signed into Firebase for transitional queries');
-          } catch (e) {
-            debugPrint('RenomAuthService: Anonymous Firebase Auth notice: $e');
-          }
-        }
-
-        // Verify if Firestore users collection has updated role, site, or assigned_state
-        try {
-          var querySnap = await FirebaseFirestore.instance
-              .collection('users')
-              .where('email', isEqualTo: _currentUser!.email)
-              .limit(1)
-              .get();
-          if (querySnap.docs.isEmpty && _currentUser!.empCode.isNotEmpty) {
-            querySnap = await FirebaseFirestore.instance
-                .collection('users')
-                .where('employee_id', isEqualTo: _currentUser!.empCode)
-                .limit(1)
-                .get();
-          }
-          if (querySnap.docs.isNotEmpty) {
-            final fData = querySnap.docs.first.data();
-            final fState = fData['assigned_state']?.toString().trim() ?? '';
-            final fSite = fData['assigned_site']?.toString().trim() ?? '';
-            final fRole = fData['role']?.toString().trim().toLowerCase() ?? '';
-            final fRoleDisplay = fData['role_display']?.toString().trim() ?? '';
-            final fTeamType = fData['team_type']?.toString().trim() ?? '';
-            final fName = fData['name']?.toString().trim() ?? '';
-
-            final resolvedState = (fState.isNotEmpty && fState.toLowerCase() != 'all')
-                ? fState
-                : _currentUser!.assignedState;
-            final resolvedSite = fSite.isNotEmpty ? fSite : _currentUser!.assignedSite;
-            final resolvedRole = fRole.isNotEmpty ? fRole : _currentUser!.role;
-            final resolvedTeamType = fTeamType.isNotEmpty ? fTeamType : _currentUser!.teamType;
-            final resolvedRoleDisplay = fRoleDisplay.isNotEmpty ? fRoleDisplay : _currentUser!.roleDisplay;
-            final resolvedName = fName.isNotEmpty ? fName : _currentUser!.name;
-
-            if (resolvedState != _currentUser!.assignedState ||
-                resolvedSite != _currentUser!.assignedSite ||
-                resolvedRole != _currentUser!.role ||
-                resolvedTeamType != _currentUser!.teamType ||
-                resolvedRoleDisplay != _currentUser!.roleDisplay ||
-                resolvedName != _currentUser!.name) {
-              final updated = RenomUser(
-                docId: _currentUser!.docId,
-                name: resolvedName,
-                username: _currentUser!.username,
-                email: _currentUser!.email,
-                role: resolvedRole,
-                rawRole: _currentUser!.rawRole,
-                roleDisplay: resolvedRoleDisplay,
-                empCode: _currentUser!.empCode,
-                department: _currentUser!.department,
-                designation: _currentUser!.designation,
-                locationId: _currentUser!.locationId,
-                locationName: _currentUser!.locationName,
-                jwtToken: _currentUser!.jwtToken,
-                assignedState: resolvedState,
-                assignedSite: resolvedSite,
-                teamType: resolvedTeamType,
-              );
-              _currentUser = updated;
-              userNotifier.value = updated;
-              await prefs.setString(_userPrefKey, jsonEncode(updated.toJson()));
-            }
-          }
-        } catch (_) {}
+        // Run transitional Firebase auth & Firestore profile refresh in background
+        // so app startup never blocks on slow/offline networks.
+        unawaited(_refreshSessionInBackground(prefs));
 
         return _currentUser;
       }
@@ -199,6 +131,86 @@ class RenomAuthService {
       debugPrint('Error loading saved Renom user session: $e');
     }
     return null;
+  }
+
+  Future<void> _refreshSessionInBackground(SharedPreferences prefs) async {
+    final cached = _currentUser;
+    if (cached == null) return;
+
+    if (FirebaseAuth.instance.currentUser == null) {
+      try {
+        await FirebaseAuth.instance
+            .signInAnonymously()
+            .timeout(const Duration(seconds: 6));
+        debugPrint('RenomAuthService: Anonymously signed into Firebase for transitional queries');
+      } catch (e) {
+        debugPrint('RenomAuthService: Anonymous Firebase Auth notice: $e');
+      }
+    }
+
+    try {
+      var querySnap = await FirebaseFirestore.instance
+          .collection('users')
+          .where('email', isEqualTo: cached.email)
+          .limit(1)
+          .get()
+          .timeout(const Duration(seconds: 6));
+      if (querySnap.docs.isEmpty && cached.empCode.isNotEmpty) {
+        querySnap = await FirebaseFirestore.instance
+            .collection('users')
+            .where('employee_id', isEqualTo: cached.empCode)
+            .limit(1)
+            .get()
+            .timeout(const Duration(seconds: 6));
+      }
+      if (querySnap.docs.isNotEmpty && _currentUser != null) {
+        final fData = querySnap.docs.first.data();
+        final fState = fData['assigned_state']?.toString().trim() ?? '';
+        final fSite = fData['assigned_site']?.toString().trim() ?? '';
+        final fRole = fData['role']?.toString().trim().toLowerCase() ?? '';
+        final fRoleDisplay = fData['role_display']?.toString().trim() ?? '';
+        final fTeamType = fData['team_type']?.toString().trim() ?? '';
+        final fName = fData['name']?.toString().trim() ?? '';
+
+        final resolvedState = (fState.isNotEmpty && fState.toLowerCase() != 'all')
+            ? fState
+            : cached.assignedState;
+        final resolvedSite = fSite.isNotEmpty ? fSite : cached.assignedSite;
+        final resolvedRole = fRole.isNotEmpty ? fRole : cached.role;
+        final resolvedTeamType = fTeamType.isNotEmpty ? fTeamType : cached.teamType;
+        final resolvedRoleDisplay = fRoleDisplay.isNotEmpty ? fRoleDisplay : cached.roleDisplay;
+        final resolvedName = fName.isNotEmpty ? fName : cached.name;
+
+        if (resolvedState != cached.assignedState ||
+            resolvedSite != cached.assignedSite ||
+            resolvedRole != cached.role ||
+            resolvedTeamType != cached.teamType ||
+            resolvedRoleDisplay != cached.roleDisplay ||
+            resolvedName != cached.name) {
+          final updated = RenomUser(
+            docId: cached.docId,
+            name: resolvedName,
+            username: cached.username,
+            email: cached.email,
+            role: resolvedRole,
+            rawRole: cached.rawRole,
+            roleDisplay: resolvedRoleDisplay,
+            empCode: cached.empCode,
+            department: cached.department,
+            designation: cached.designation,
+            locationId: cached.locationId,
+            locationName: cached.locationName,
+            jwtToken: cached.jwtToken,
+            assignedState: resolvedState,
+            assignedSite: resolvedSite,
+            teamType: resolvedTeamType,
+          );
+          _currentUser = updated;
+          userNotifier.value = updated;
+          await prefs.setString(_userPrefKey, jsonEncode(updated.toJson()));
+        }
+      }
+    } catch (_) {}
   }
 
   /// Authenticate against Renom Server API

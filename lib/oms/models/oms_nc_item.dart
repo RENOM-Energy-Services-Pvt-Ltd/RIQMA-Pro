@@ -212,6 +212,10 @@ class NcWorkflowHistoryEntry {
 class OmsNcItem {
   final String auditId;
   final String taskKey;
+  final String auditUniqueId;
+  final String ncUniqueId;
+  final String ncSortKey;
+  final String storageBasePath;
   final String state;
   final String site;
   final String turbine;
@@ -268,6 +272,10 @@ class OmsNcItem {
   const OmsNcItem({
     required this.auditId,
     required this.taskKey,
+    this.auditUniqueId = '',
+    this.ncUniqueId = '',
+    this.ncSortKey = '',
+    this.storageBasePath = '',
     required this.state,
     required this.site,
     required this.turbine,
@@ -414,6 +422,12 @@ class OmsNcItem {
     return OmsNcItem(
       auditId: auditId,
       taskKey: taskKey,
+      auditUniqueId: CanonicalSchema.readAuditUniqueId(auditDoc),
+      ncUniqueId: CanonicalSchema.readNcUniqueId(taskMap),
+      ncSortKey: CanonicalSchema.firstNonEmpty([
+        taskMap[CanonicalSchema.ncSortKey],
+      ]),
+      storageBasePath: CanonicalSchema.readStorageBasePath(auditDoc),
       state: state,
       site: site.isEmpty ? 'Unknown Site' : site,
       turbine: turbine.isEmpty ? 'Unknown Turbine' : turbine,

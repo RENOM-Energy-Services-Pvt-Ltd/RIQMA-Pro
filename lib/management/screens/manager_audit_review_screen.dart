@@ -653,6 +653,28 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                       ),
                     ),
                     const SizedBox(height: 4),
+                    if (task.ncUniqueId.isNotEmpty) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF00897B).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          task.ncUniqueId,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF00695C),
+                          ),
+                        ),
+                      ),
+                    ],
                     Text(
                       task.question,
                       style: TextStyle(

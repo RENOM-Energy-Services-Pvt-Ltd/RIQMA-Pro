@@ -287,7 +287,8 @@ class AppUpdateService {
         final doc = await FirebaseFirestore.instance
             .collection('app_config')
             .doc('version')
-            .get();
+            .get()
+            .timeout(const Duration(seconds: 6));
 
         if (doc.exists && doc.data() != null) {
           final data = doc.data()!;

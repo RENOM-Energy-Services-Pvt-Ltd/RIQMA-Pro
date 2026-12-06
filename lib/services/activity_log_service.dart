@@ -46,7 +46,7 @@ class ActivityLogService {
         return;
       }
 
-      var actorId = user?.uid ?? renomUser?.docId ?? '';
+      final actorId = user?.uid ?? renomUser?.docId ?? '';
       var userName = renomUser != null && renomUser.name.isNotEmpty
           ? renomUser.name
           : (user?.displayName ?? user?.email?.split('@')[0] ?? 'Unknown');
@@ -54,13 +54,13 @@ class ActivityLogService {
           ? renomUser.rawRole
           : 'Auditor';
 
-      if (renomUser != null && renomUser.docId.isNotEmpty && (user == null || user.isAnonymous)) {
-        actorId = renomUser.docId;
-      }
-
       if (user != null && !user.isAnonymous) {
         try {
-          final userDoc = await _firestore.collection('users').doc(user.uid).get();
+          final userDoc = await _firestore
+              .collection('users')
+              .doc(user.uid)
+              .get()
+              .timeout(const Duration(seconds: 4));
           if (userDoc.exists) {
             final userData = userDoc.data();
             if (userData != null) {
@@ -84,6 +84,8 @@ class ActivityLogService {
       final enrichedMetadata = <String, dynamic>{
         'platform': 'mobile',
         'appVersion': _appVersion ?? 'unknown',
+        if (renomUser != null && renomUser.docId.isNotEmpty)
+          'renomDocId': renomUser.docId,
         ...?metadata,
       };
 

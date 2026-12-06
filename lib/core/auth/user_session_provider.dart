@@ -228,7 +228,8 @@ class UserSessionProvider extends ChangeNotifier {
           final docSnap = await FirebaseFirestore.instance
               .collection('users')
               .doc(fbUser.uid)
-              .get();
+              .get()
+              .timeout(const Duration(seconds: 6));
           if (docSnap.exists && docSnap.data() != null) {
             firestoreUserData = Map<String, dynamic>.from(docSnap.data()!);
           }
@@ -239,7 +240,8 @@ class UserSessionProvider extends ChangeNotifier {
               .collection('users')
               .where('email', isEqualTo: email)
               .limit(1)
-              .get();
+              .get()
+              .timeout(const Duration(seconds: 6));
           if (q.docs.isNotEmpty) {
             firestoreUserData = Map<String, dynamic>.from(q.docs.first.data());
             if (uid.isEmpty) uid = q.docs.first.id;
@@ -251,7 +253,8 @@ class UserSessionProvider extends ChangeNotifier {
               .collection('users')
               .where('username', isEqualTo: username)
               .limit(1)
-              .get();
+              .get()
+              .timeout(const Duration(seconds: 6));
           if (q.docs.isNotEmpty) {
             firestoreUserData = Map<String, dynamic>.from(q.docs.first.data());
             if (uid.isEmpty) uid = q.docs.first.id;
@@ -267,7 +270,8 @@ class UserSessionProvider extends ChangeNotifier {
               .collection('users')
               .where('employee_id', isEqualTo: empLookup)
               .limit(1)
-              .get();
+              .get()
+              .timeout(const Duration(seconds: 6));
           if (q.docs.isNotEmpty) {
             firestoreUserData = Map<String, dynamic>.from(q.docs.first.data());
             if (uid.isEmpty) uid = q.docs.first.id;

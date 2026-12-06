@@ -443,6 +443,8 @@ class ManagerMisSyncService {
       targetMisDocs[docId] = <String, dynamic>{
         'doc_id': docId,
         'audit_id': auditId,
+        'audit_unique_id': CanonicalSchema.readAuditUniqueId(auditDocData),
+        'nc_unique_id': CanonicalSchema.readNcUniqueId(task),
         'task_key': taskKey,
         'financial_year': financialYear,
         'audit_date': auditDateStr,

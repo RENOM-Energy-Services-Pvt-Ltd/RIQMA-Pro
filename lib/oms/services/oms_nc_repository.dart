@@ -6,9 +6,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path/path.dart' as p;
 
 import '../../services/activity_log_service.dart';
+import '../../services/audit_nc_id_service.dart';
+import '../../services/storage_cleanup_service.dart';
+import '../../utils/audit_storage_path_helper.dart';
 import '../../utils/canonical_schema.dart';
 import '../models/oms_nc_item.dart';
 import '../models/oms_score_summary.dart';
@@ -153,6 +155,13 @@ class OmsNcRepository {
       items.sort((a, b) {
         final stageCmp = a.stage.stepIndex.compareTo(b.stage.stepIndex);
         if (stageCmp != 0) return stageCmp;
+        if (a.auditId == b.auditId) {
+          final idCmp = AuditNcIdService.compareNcIdsForAudit(
+            a.ncUniqueId,
+            b.ncUniqueId,
+          );
+          if (idCmp != 0) return idCmp;
+        }
         final dA = a.auditDate ?? DateTime(2000);
         final dB = b.auditDate ?? DateTime(2000);
         return dB.compareTo(dA);
@@ -355,6 +364,7 @@ class OmsNcRepository {
   Future<String?> uploadClosurePhoto({
     required OmsNcItem item,
     required String localOrUrlPath,
+    int photoIndex = 0,
     int maxRetries = 4,
   }) async {
     if (localOrUrlPath.startsWith('http://') ||
@@ -362,11 +372,33 @@ class OmsNcRepository {
       return localOrUrlPath;
     }
 
-    final cleanSite = item.site.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final cleanTurbine = item.turbine.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final baseName = p.basenameWithoutExtension(localOrUrlPath);
-    final storagePath =
-        'nc_closure_images/${cleanSite}_$cleanTurbine/${item.auditId}_${item.taskKey}_$baseName.jpg';
+    var basePath = item.storageBasePath.trim();
+    if (basePath.isEmpty ||
+        !basePath.startsWith('${AuditStoragePathHelper.rootFolder}/')) {
+      final resolvedState =
+          await AuditStoragePathHelper.resolveStateNameFromFirestore(
+        firestore: _firestore,
+        currentStateName: item.state,
+        siteName: item.site,
+      );
+      basePath = AuditStoragePathHelper.buildAuditBasePath(
+        stateName: resolvedState,
+        siteName: item.site,
+        turbineName: item.turbine,
+        auditDate: item.auditDate ?? DateTime.now(),
+      );
+    }
+
+    final storagePath = AuditStoragePathHelper.buildClosurePhotoPath(
+      basePath: basePath,
+      ncUniqueId: item.ncUniqueId,
+      auditUniqueId: item.auditUniqueId.isNotEmpty
+          ? item.auditUniqueId
+          : item.auditId,
+      taskKey: item.taskKey,
+      index: photoIndex,
+      suffix: 'oms_closure',
+    );
     final ref = FirebaseStorage.instance.ref().child(storagePath);
 
     File? resolvedFile;
@@ -417,9 +449,14 @@ class OmsNcRepository {
     String piStatus = '',
     String piNumber = '',
   }) async {
+    final previousRemoteUrls = List<String>.from(item.closurePhotos);
     final uploadedUrls = <String>[];
-    for (final path in localPhotoPaths) {
-      final url = await uploadClosurePhoto(item: item, localOrUrlPath: path);
+    for (var i = 0; i < localPhotoPaths.length; i++) {
+      final url = await uploadClosurePhoto(
+        item: item,
+        localOrUrlPath: localPhotoPaths[i],
+        photoIndex: i,
+      );
       if (url != null && url.isNotEmpty) {
         uploadedUrls.add(url);
       }
@@ -474,6 +511,10 @@ class OmsNcRepository {
     };
 
     await _applyFieldPathUpdate(item.auditId, updates);
+    await StorageCleanupService().deleteRemovedUrls(
+      previousUrls: previousRemoteUrls,
+      survivingUrls: uploadedUrls,
+    );
     await OmsClosureDraftManager.instance.clearDraft(item.compositeId);
 
     await _logAndNotify(

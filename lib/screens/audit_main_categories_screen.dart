@@ -16,6 +16,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/activity_log_service.dart';
 import '../services/audit_manager.dart';
+import '../services/audit_nc_id_service.dart';
+import '../utils/audit_storage_path_helper.dart';
+import '../utils/canonical_schema.dart';
 import '../utils/task_model_filter.dart';
 import '../widgets/audit_card_widget.dart';
 import 'audit/add_new_nc_screen.dart';
@@ -426,6 +429,147 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
       finalData[key] = map;
     });
 
+    // Pre-Submission Reference Sanitization + Audit/NC Unique ID + Unified Path
+    final uniqueDraftId = '${widget.planId ?? "unplanned"}_${widget.turbineId}';
+    final currentAuditorId = FirebaseAuth.instance.currentUser?.uid;
+    final submissionId = await AuditManager.instance.getOrCreateSubmissionId(
+      planId: widget.planId,
+      turbineId: widget.turbineId,
+      siteId: widget.siteId,
+      auditorId: currentAuditorId,
+      draftId: uniqueDraftId,
+    );
+
+    // Pre-check: do not re-upload photos if this submission already moved past self-review
+    try {
+      final preCheckDoc = await FirebaseFirestore.instance
+          .collection('audit_submissions')
+          .doc(submissionId)
+          .get()
+          .timeout(const Duration(seconds: 6));
+      if (preCheckDoc.exists) {
+        final preData = preCheckDoc.data();
+        final preStatus =
+            (preData?['status'] ?? '').toString().trim().toLowerCase();
+        if (preStatus.isNotEmpty && preStatus != 'pending_self_review') {
+          await AuditManager.instance.clearAudit(turbineId: widget.turbineId);
+          if (!mounted) return;
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                'This audit is already submitted (${preStatus.toUpperCase()}). Local draft cleared.',
+              ),
+              backgroundColor: Colors.green,
+            ),
+          );
+          navigator.pop();
+          return;
+        }
+      }
+    } catch (_) {}
+
+    // Recover any missing reference names before ranking references
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedRefs = <String, String>{};
+      final cJson = prefs.getString('cached_reference_names_map');
+      if (cJson != null && cJson.isNotEmpty) {
+        final decoded = jsonDecode(cJson);
+        if (decoded is Map) {
+          decoded.forEach((k, v) => cachedRefs[k.toString()] = v.toString());
+        }
+      }
+      for (final td in finalData.values) {
+        final refName = td['reference_name']?.toString().trim() ?? '';
+        if (refName.toLowerCase() == 'loading...' ||
+            refName.toLowerCase() == 'n/a' ||
+            refName.isEmpty) {
+          final refId = td['reference_id']?.toString() ??
+              (td['reference_ref'] is DocumentReference
+                  ? (td['reference_ref'] as DocumentReference).id
+                  : null);
+          if (refId != null && cachedRefs.containsKey(refId)) {
+            td['reference_name'] = cachedRefs[refId]!;
+          } else if (td.containsKey('referenceoftask') &&
+              td['referenceoftask'].toString().trim().isNotEmpty &&
+              td['referenceoftask'].toString().trim().toLowerCase() !=
+                  'loading...' &&
+              td['referenceoftask'].toString().trim().toLowerCase() != 'n/a') {
+            td['reference_name'] = td['referenceoftask'].toString().trim();
+          } else {
+            td.remove('reference_name');
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Error during pre-upload reference enrichment: $e');
+    }
+
+    final resolvedStateName =
+        await AuditStoragePathHelper.resolveStateNameFromFirestore(
+      firestore: FirebaseFirestore.instance,
+      currentStateName: widget.stateName,
+      siteId: widget.siteId,
+      siteRef: widget.siteRef,
+      siteName: widget.siteName,
+    );
+
+    final draftMeta = await AuditManager.instance.getDraftMetadata(
+      draftId: uniqueDraftId,
+    );
+    final savedTsMs = draftMeta?['audit_timestamp_ms'];
+    final auditTimestamp = (savedTsMs is int && savedTsMs > 0)
+        ? DateTime.fromMillisecondsSinceEpoch(savedTsMs)
+        : DateTime.now();
+
+    final auditIdentity = await AuditNcIdService().allocateAuditIdentity(
+      submissionId: submissionId,
+      turbineName: widget.turbineName,
+      auditDate: auditTimestamp,
+      existingAuditSeq:
+          (draftMeta?['audit_seq'] is num)
+              ? (draftMeta!['audit_seq'] as num).toInt()
+              : null,
+    );
+
+    await AuditManager.instance.saveDraftAuditIdentity(
+      draftId: uniqueDraftId,
+      auditSeq: auditIdentity.auditSeq,
+      auditUniqueId: auditIdentity.auditUniqueId,
+      periodKey: auditIdentity.periodKey,
+      auditTimestampMs: auditTimestamp.millisecondsSinceEpoch,
+    );
+
+    final storageBasePath = AuditStoragePathHelper.buildAuditBasePath(
+      stateName: resolvedStateName,
+      siteName: widget.siteName,
+      turbineName: widget.turbineName,
+      auditDate: auditTimestamp,
+    );
+
+    var masterCatalog = MasterOrderingCatalog.empty();
+    try {
+      masterCatalog = await MasterOrderingCatalog.loadFromFirestore(
+        firestore: FirebaseFirestore.instance,
+        turbineModelRef: widget.turbineModelRef,
+      ).timeout(const Duration(seconds: 8));
+    } catch (e) {
+      debugPrint('Master catalog load fallback for NC IDs: $e');
+    }
+
+    final assignedMap = AuditNcIdService.assignAndSyncNcUniqueIds(
+      auditDataMap: finalData,
+      turbineName: widget.turbineName,
+      auditDate: auditTimestamp,
+      auditSeq: auditIdentity.auditSeq,
+      catalog: masterCatalog,
+    );
+    assignedMap.forEach((k, v) {
+      if (v is Map) {
+        finalData[k] = Map<String, dynamic>.from(v);
+      }
+    });
+
     // Count photos and resolve paths to verify local presence
     var totalPhotosToUpload = 0;
     var totalClosurePhotosToUpload = 0;
@@ -600,10 +744,15 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
                   : 'Uploading photo ${completedCount + 1}/$grandTotal...',
             };
 
+            final ncId = CanonicalSchema.readNcUniqueId(taskData);
             final downloadUrl = await _uploadPhotoWithRetry(
-              photoPath, 
+              photoPath,
               taskId,
-              photoType: 'obs_$i',
+              storageBasePath: storageBasePath,
+              auditUniqueId: auditIdentity.auditUniqueId,
+              ncUniqueId: ncId,
+              isClosure: false,
+              photoIndex: i,
               onStatusUpdate: (msg) {
                 uploadProgress.value = {
                   'current': completedCount,
@@ -650,10 +799,15 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
                 : 'Uploading closure photo...',
           };
 
+          final ncId = CanonicalSchema.readNcUniqueId(taskData);
           final downloadUrl = await _uploadPhotoWithRetry(
-            localPath, 
+            localPath,
             taskId,
-            photoType: 'closure',
+            storageBasePath: storageBasePath,
+            auditUniqueId: auditIdentity.auditUniqueId,
+            ncUniqueId: ncId,
+            isClosure: true,
+            photoIndex: 0,
             onStatusUpdate: (msg) {
               uploadProgress.value = {
                 'current': completedCount,
@@ -907,52 +1061,9 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         debugPrint('Error during pre-submission reference sanitization: $e');
       }
 
-      // ── Deterministic Idempotent Document ID ──
-      // Using a stable submissionId guarantees retries, double-taps, or offline
-      // queue replays ALWAYS write to the exact same Firestore document instead
-      // of creating duplicates.
-      final uniqueDraftId = '${widget.planId ?? "unplanned"}_${widget.turbineId}';
-      final submissionId = await AuditManager.instance.getOrCreateSubmissionId(
-        planId: widget.planId,
-        turbineId: widget.turbineId,
-        siteId: widget.siteId,
-        auditorId: auditorId,
-        draftId: uniqueDraftId,
-      );
-
       final DocumentReference auditDocRef = FirebaseFirestore.instance
           .collection('audit_submissions')
           .doc(submissionId);
-
-      // Guard: if this deterministic ID already exists and moved past
-      // pending_self_review, do NOT overwrite it back to pending_self_review.
-      try {
-        final existingDoc = await auditDocRef
-            .get()
-            .timeout(const Duration(seconds: 6));
-        if (existingDoc.exists) {
-          final existingData = existingDoc.data() as Map<String, dynamic>?;
-          final existingStatus =
-              (existingData?['status'] ?? '').toString().trim().toLowerCase();
-          if (existingStatus.isNotEmpty &&
-              existingStatus != 'pending_self_review') {
-            await AuditManager.instance.clearAudit(turbineId: widget.turbineId);
-            navigator.pop(); // Close progress dialog
-            messenger.showSnackBar(
-              SnackBar(
-                content: Text(
-                  'This audit is already submitted (${existingStatus.toUpperCase()}). Local draft cleared.',
-                ),
-                backgroundColor: Colors.green,
-              ),
-            );
-            navigator.pop(); // Return to Dashboard
-            return;
-          }
-        }
-      } catch (e) {
-        debugPrint('Deterministic doc pre-check skipped (offline): $e');
-      }
 
       // Enrich missing category names in audit_data (NC documents are created
       // authoritatively on Web after Manager Approval via NCService).
@@ -999,7 +1110,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
       final auditPayload = <String, dynamic>{
         // 1. Core Levels (Schema-Hardened)
         'state_id': stateId,
-        'state_name': widget.stateName,
+        'state_name': resolvedStateName,
         'state_ref': stateRef,
         'site_id': widget.siteRef.id,
         'site_name': widget.siteName,
@@ -1009,10 +1120,15 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         'turbinemodel_ref': widget.turbineModelRef,
         'turbine_id': widget.turbineId, // Schema Hardening: was missing
 
-        // 2. Existing Data
+        // 2. Existing Data & Canonical IDs / Paths
         'site': widget.siteName,
         'turbine': widget.turbineName,
-        'state': widget.stateName,
+        'state': resolvedStateName,
+        CanonicalSchema.auditUniqueId: auditIdentity.auditUniqueId,
+        CanonicalSchema.auditSeq: auditIdentity.auditSeq,
+        CanonicalSchema.auditPeriodKey: auditIdentity.periodKey,
+        CanonicalSchema.storageBasePath: storageBasePath,
+        CanonicalSchema.auditDate: Timestamp.fromDate(auditTimestamp),
         'timestamp': FieldValue.serverTimestamp(),
         'status': 'pending_self_review',
         'auditor_id': auditorId,
@@ -1130,10 +1246,14 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
 
   /// Upload a single photo with resilient retry logic, deterministic path, and exponential backoff
   Future<String?> _uploadPhotoWithRetry(
-    String path, 
+    String path,
     String taskId, {
+    required String storageBasePath,
+    required String auditUniqueId,
+    String? ncUniqueId,
+    bool isClosure = false,
+    int photoIndex = 0,
     int maxRetries = 5,
-    String photoType = 'task',
     void Function(String)? onStatusUpdate,
   }) async {
     // If it's already a URL, return it immediately
@@ -1141,12 +1261,21 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
       return path;
     }
 
-    // Clean site and turbine names for a neat, stable storage path
-    final cleanSite = widget.siteName.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final cleanTurbine = widget.turbineName.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final baseName = p.basenameWithoutExtension(path);
-    // Deterministic storage path ensures resumability and clean overwrites across retries
-    final storagePath = 'audit_images/${cleanSite}_$cleanTurbine/${taskId}_${photoType}_$baseName.jpg';
+    final storagePath = isClosure
+        ? AuditStoragePathHelper.buildClosurePhotoPath(
+            basePath: storageBasePath,
+            ncUniqueId: ncUniqueId,
+            auditUniqueId: auditUniqueId,
+            taskKey: taskId,
+            index: photoIndex,
+          )
+        : AuditStoragePathHelper.buildObservationPhotoPath(
+            basePath: storageBasePath,
+            ncUniqueId: ncUniqueId,
+            auditUniqueId: auditUniqueId,
+            taskKey: taskId,
+            index: photoIndex,
+          );
     final ref = FirebaseStorage.instance.ref().child(storagePath);
 
     File? resolvedFile;

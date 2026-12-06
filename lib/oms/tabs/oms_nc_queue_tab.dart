@@ -5,6 +5,7 @@ import '../models/oms_nc_item.dart';
 import '../models/oms_user_profile.dart';
 import '../screens/oms_nc_workspace_screen.dart';
 import '../services/oms_nc_repository.dart';
+import '../../services/audit_nc_id_service.dart';
 import '../widgets/oms_electric_card.dart';
 import 'oms_dashboard_tab.dart';
 
@@ -119,12 +120,13 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
       if (_overdueOnly && !item.isOverdue) return false;
       if (query.isNotEmpty) {
         final haystack =
-            '${item.turbine} ${item.site} ${item.checkpoint} ${item.observation} ${item.subCategory} ${item.mainCategory}'
+            '${item.ncUniqueId} ${item.auditUniqueId} ${item.turbine} ${item.site} ${item.checkpoint} ${item.observation} ${item.subCategory} ${item.mainCategory}'
                 .toLowerCase();
         if (!haystack.contains(query)) return false;
       }
       return true;
-    }).toList();
+    }).toList()
+      ..sort((a, b) => AuditNcIdService.compareNcIdsGlobal(a.ncUniqueId, b.ncUniqueId));
   }
 
   void _openWorkspace(List<OmsNcItem> list, int initialIndex, {String? title}) {
@@ -583,6 +585,31 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
                         ],
                       ),
                       const SizedBox(height: 8),
+                      if (item.ncUniqueId.isNotEmpty) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF00897B).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: const Color(0xFF00897B).withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Text(
+                            item.ncUniqueId,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF00695C),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
                       Text(
                         item.checkpoint,
                         maxLines: 2,
