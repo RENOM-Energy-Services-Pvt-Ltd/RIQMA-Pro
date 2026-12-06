@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_sticky_header/flutter_sticky_header.dart';
 import '../widgets/network_stability_dialog.dart';
+import '../widgets/photo_viewer_dialog.dart';
 
 /// Pre-submission quality gate screen.
 /// Shows a categorized summary of all audit answers,
@@ -497,12 +498,18 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
             if (photos.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.all(8),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: SizedBox(
-                    width: 56,
-                    height: 56,
-                    child: _buildPhotoWidget(photos.first.toString()),
+                child: GestureDetector(
+                  onTap: () => PhotoViewerDialog.show(
+                    context,
+                    photos: photos.map((e) => e.toString()).toList(),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: SizedBox(
+                      width: 56,
+                      height: 56,
+                      child: _buildPhotoWidget(photos.first.toString()),
+                    ),
                   ),
                 ),
               ),

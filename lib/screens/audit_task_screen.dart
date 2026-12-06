@@ -6,62 +6,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_html/flutter_html.dart';
-import 'package:flutter_image_compress/flutter_image_compress.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/app_settings_provider.dart';
 import '../services/audit_manager.dart';
+import '../services/photo_capture_service.dart';
 import '../utils/canonical_schema.dart';
 import '../utils/task_model_filter.dart';
-
-Future<ImageSource?> _selectPhotoSource(BuildContext ctx) async {
-  final appSettings = Provider.of<AppSettingsProvider>(ctx, listen: false);
-  if (!appSettings.allowGalleryImport) {
-    return ImageSource.camera;
-  }
-
-  return showModalBottomSheet<ImageSource>(
-    context: ctx,
-    backgroundColor: Theme.of(ctx).scaffoldBackgroundColor,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (sheetCtx) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8.0),
-        child: Wrap(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
-              child: Text(
-                'Select Photo Source',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Theme.of(sheetCtx).colorScheme.onSurface,
-                ),
-              ),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.camera_alt, color: Color(0xFF1A237E)),
-              title: const Text('Take Photo (Camera)', style: TextStyle(fontWeight: FontWeight.w600)),
-              onTap: () => Navigator.pop(sheetCtx, ImageSource.camera),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library, color: Color(0xFF00897B)),
-              title: const Text('Import from Gallery', style: TextStyle(fontWeight: FontWeight.w600)),
-              onTap: () => Navigator.pop(sheetCtx, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
+import '../widgets/photo_viewer_dialog.dart';
 
 /// Snappy page scroll physics that settles quickly with ZERO pendulum bounce.
 /// - Normal swipe: precisely 1 page switch.
@@ -340,20 +292,25 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
   }
 
   void _updateAnswer(String taskId, String key, dynamic value, {bool shouldSetState = true}) {
-    if (shouldSetState) {
-      setState(() {
-        if (!auditData.containsKey(taskId)) {
-          auditData[taskId] = {};
-        }
-        auditData[taskId]![key] = value;
-      });
-    } else {
+    void applyMutation() {
       if (!auditData.containsKey(taskId)) {
         auditData[taskId] = {};
       }
-      auditData[taskId]![key] = value;
+      if (value == null && (key == 'closure_photo_local_path' || key == 'closure_status')) {
+        auditData[taskId]!.remove(key);
+      } else if (key == 'closure_photo_local_path' && value.toString().isEmpty) {
+        auditData[taskId]!.remove(key);
+      } else {
+        auditData[taskId]![key] = value;
+      }
     }
-    
+
+    if (shouldSetState) {
+      setState(applyMutation);
+    } else {
+      applyMutation();
+    }
+
     // Save to local storage immediately
     AuditManager.instance.saveAnswer(taskId, auditData[taskId]!);
   }
@@ -393,62 +350,17 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
 
   Future<void> _capturePhoto(String taskId) async {
     try {
-      final source = await _selectPhotoSource(context);
-      if (source == null) return;
+      final finalPath = await PhotoCaptureService.captureOrPickPhoto(
+        context,
+        filePrefix: taskId,
+      );
 
-      final picker = ImagePicker();
-      final image = await picker.pickImage(source: source);
-
-      if (image != null) {
-        String finalPath;
-
-        if (kIsWeb) {
-          // Web: Skip compression and saving, use path directly (blob url)
-          finalPath = image.path;
-        } else {
-          // Mobile: Compress and save
-          final appDir = await getApplicationDocumentsDirectory();
-          final fileName = '${taskId}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-          final targetPath = p.join(appDir.path, fileName);
-
-          String? savedPath;
-          try {
-            final compressedFile = await FlutterImageCompress.compressAndGetFile(
-              image.path,
-              targetPath,
-              quality: 85,
-            );
-            if (compressedFile != null && await File(compressedFile.path).exists()) {
-              savedPath = compressedFile.path;
-            }
-          } catch (compressErr) {
-            debugPrint('⚠️ Image compression error: $compressErr, falling back to original copy');
-          }
-
-          // Bulletproof Fallback: If compression returned null or failed, copy original file directly!
-          if (savedPath == null) {
-            try {
-              final originalFile = File(image.path);
-              if (await originalFile.exists()) {
-                final copiedFile = await originalFile.copy(targetPath);
-                savedPath = copiedFile.path;
-              } else {
-                savedPath = image.path;
-              }
-            } catch (copyErr) {
-              debugPrint('⚠️ Error copying original image: $copyErr');
-              savedPath = image.path;
-            }
-          }
-
-          finalPath = savedPath;
-        }
-
-        // Update auditData
+      if (finalPath != null && mounted) {
         if (!auditData.containsKey(taskId)) {
           auditData[taskId] = {};
         }
-        final currentPhotos = List<String>.from((auditData[taskId]!['photos'] as List<dynamic>?) ?? [])..add(finalPath);
+        final currentPhotos = List<String>.from((auditData[taskId]!['photos'] as List<dynamic>?) ?? [])
+          ..add(finalPath);
         _updateAnswer(taskId, 'photos', currentPhotos);
       }
     } catch (e) {
@@ -758,6 +670,7 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
 
                           return TaskPageItem(
                             key: ValueKey(taskId),
+                            taskId: taskId,
                             taskData: taskData,
                             referenceName: referenceName.isNotEmpty ? referenceName : 'N/A', // This is already prioritized in the parent via _referenceNames
                             rootCauses: _rootCauses,
@@ -886,6 +799,7 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
 }
 
 class TaskPageItem extends StatefulWidget {
+  final String taskId;
   final Map<String, dynamic> taskData;
   final String referenceName;
   final List<String> rootCauses;
@@ -899,6 +813,7 @@ class TaskPageItem extends StatefulWidget {
   final ValueNotifier<bool>? isTextEditing;
 
   const TaskPageItem({
+    required this.taskId,
     required this.taskData,
     required this.referenceName,
     required this.rootCauses,
@@ -925,10 +840,9 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
   // Inline Closure During Audit state
   bool _isClosureFormOpen = false;
   late TextEditingController _closureRemarkController;
+  late FocusNode _closureRemarkFocusNode;
   String? _closurePhotoPath;
-  XFile? _pickedClosureImage;
   String? _closureRootCause;
-  bool _isSavingClosure = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -940,16 +854,29 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     _remarksController = TextEditingController(text: widget.initialAnswer['remarks'] as String?);
     _observationFocusNode = FocusNode()
       ..addListener(() {
-        widget.isTextEditing?.value = _observationFocusNode.hasFocus;
+        widget.isTextEditing?.value = _observationFocusNode.hasFocus || _closureRemarkFocusNode.hasFocus;
         if (mounted) setState(() {});
       });
 
     _closureRemarkController = TextEditingController(
       text: CanonicalSchema.readClosureRemark(widget.initialAnswer),
     );
+    _closureRemarkFocusNode = FocusNode()
+      ..addListener(() {
+        widget.isTextEditing?.value = _observationFocusNode.hasFocus || _closureRemarkFocusNode.hasFocus;
+        if (mounted) setState(() {});
+      });
+
     final existingClosurePhotos = CanonicalSchema.readClosurePhotos(widget.initialAnswer);
-    _closurePhotoPath = existingClosurePhotos.isNotEmpty ? existingClosurePhotos.first : null;
+    final localClosurePhoto = widget.initialAnswer['closure_photo_local_path']?.toString();
+    _closurePhotoPath = (localClosurePhoto != null && localClosurePhoto.isNotEmpty)
+        ? localClosurePhoto
+        : (existingClosurePhotos.isNotEmpty ? existingClosurePhotos.first : null);
     _closureRootCause = widget.initialAnswer['root_cause'] as String?;
+
+    _isClosureFormOpen = widget.initialAnswer['is_corrected'] == true ||
+        _closureRemarkController.text.trim().isNotEmpty ||
+        (_closurePhotoPath != null && _closurePhotoPath!.isNotEmpty);
 
     // Ensure static data (question title) is saved
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -965,10 +892,11 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
 
   @override
   void dispose() {
-    if (_observationFocusNode.hasFocus) {
+    if (_observationFocusNode.hasFocus || _closureRemarkFocusNode.hasFocus) {
       widget.isTextEditing?.value = false;
     }
     _observationFocusNode.dispose();
+    _closureRemarkFocusNode.dispose();
     _observationController.dispose();
     _remarksController.dispose();
     _closureRemarkController.dispose();
@@ -1190,7 +1118,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
           ),
           const SizedBox(height: 10),
 
-          // Card C: Photos (compact inline row beside Photos tag)
+          // Card C: Photos (compact inline row without duplicate inner label)
           _buildElectricCard(
             sectionTitle: 'Photos',
             trailingHeader: Container(
@@ -1204,129 +1132,121 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                 style: TextStyle(fontSize: 9.5, color: Colors.grey[700], fontWeight: FontWeight.bold),
               ),
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Text(
-                  'Photos',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.grey[700],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        ...photos.map((path) => Padding(
-                              padding: const EdgeInsets.only(right: 10.0, top: 4.0, bottom: 2.0),
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  GestureDetector(
-                                    onTap: () => _showFullImage(context, path),
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(color: Colors.grey.shade300),
-                                      ),
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(5),
-                                        child: (kIsWeb || path.startsWith('http'))
-                                            ? Image.network(
-                                                path,
-                                                width: 54,
-                                                height: 54,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (context, error, stackTrace) => Container(
-                                                  width: 54,
-                                                  height: 54,
-                                                  color: Colors.grey.shade200,
-                                                  child: const Icon(Icons.broken_image, color: Colors.grey, size: 20),
-                                                ),
-                                              )
-                                            : Image.file(
-                                                File(path),
-                                                width: 54,
-                                                height: 54,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (context, error, stackTrace) => Container(
-                                                  width: 54,
-                                                  height: 54,
-                                                  color: Colors.grey.shade200,
-                                                  child: const Icon(Icons.broken_image, color: Colors.grey, size: 20),
-                                                ),
-                                              ),
-                                      ),
-                                    ),
-                                  ),
-                                  Positioned(
-                                    top: -5,
-                                    right: -5,
-                                    child: GestureDetector(
-                                      onTap: () => _confirmAndRemovePhoto(context, path),
-                                      child: Container(
-                                        padding: const EdgeInsets.all(2.5),
-                                        decoration: BoxDecoration(
-                                          color: Colors.red.shade600,
-                                          shape: BoxShape.circle,
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: Colors.black.withValues(alpha: 0.25),
-                                              blurRadius: 3,
-                                              offset: const Offset(0, 1),
-                                            ),
-                                          ],
-                                        ),
-                                        child: const Icon(
-                                          Icons.close,
-                                          size: 12,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ...photos.asMap().entries.map((entry) {
+                    final index = entry.key;
+                    final path = entry.value;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 10.0, top: 4.0, bottom: 2.0),
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          GestureDetector(
+                            onTap: () => PhotoViewerDialog.show(
+                              context,
+                              photos: photos,
+                              initialIndex: index,
+                            ),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: Colors.grey.shade300),
                               ),
-                            )),
-                        if (photos.length < 3)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4.0, bottom: 2.0),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(5),
+                                child: (kIsWeb || path.startsWith('http'))
+                                    ? Image.network(
+                                        path,
+                                        width: 54,
+                                        height: 54,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (context, error, stackTrace) => Container(
+                                          width: 54,
+                                          height: 54,
+                                          color: Colors.grey.shade200,
+                                          child: const Icon(Icons.broken_image, color: Colors.grey, size: 20),
+                                        ),
+                                      )
+                                    : Image.file(
+                                        File(path),
+                                        width: 54,
+                                        height: 54,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (context, error, stackTrace) => Container(
+                                          width: 54,
+                                          height: 54,
+                                          color: Colors.grey.shade200,
+                                          child: const Icon(Icons.broken_image, color: Colors.grey, size: 20),
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: -5,
+                            right: -5,
                             child: GestureDetector(
-                              onTap: widget.onCapturePhoto,
+                              onTap: () => _confirmAndRemovePhoto(context, path),
                               child: Container(
-                                width: 54,
-                                height: 54,
+                                padding: const EdgeInsets.all(2.5),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFF0FDFA),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: const Color(0xFF00897B).withValues(alpha: 0.45),
-                                    width: 1.3,
-                                  ),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    const Icon(Icons.add_a_photo_outlined, color: Color(0xFF00897B), size: 18),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Add Photo',
-                                      style: TextStyle(fontSize: 7.5, color: Colors.grey[700], fontWeight: FontWeight.bold),
+                                  color: Colors.red.shade600,
+                                  shape: BoxShape.circle,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.25),
+                                      blurRadius: 3,
+                                      offset: const Offset(0, 1),
                                     ),
                                   ],
+                                ),
+                                child: const Icon(
+                                  Icons.close,
+                                  size: 12,
+                                  color: Colors.white,
                                 ),
                               ),
                             ),
                           ),
-                      ],
+                        ],
+                      ),
+                    );
+                  }),
+                  if (photos.length < 3)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4.0, bottom: 2.0),
+                      child: GestureDetector(
+                        onTap: widget.onCapturePhoto,
+                        child: Container(
+                          width: 54,
+                          height: 54,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0FDFA),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: const Color(0xFF00897B).withValues(alpha: 0.45),
+                              width: 1.3,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.add_a_photo_outlined, color: Color(0xFF00897B), size: 18),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Add Photo',
+                                style: TextStyle(fontSize: 7.5, color: Colors.grey[700], fontWeight: FontWeight.bold),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -1633,6 +1553,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
           controller: controller,
           focusNode: focusNode,
           onChanged: onChanged,
+          onTapOutside: (_) => FocusScope.of(context).unfocus(),
           minLines: 3,
           maxLines: 6,
           keyboardType: TextInputType.multiline,
@@ -1704,78 +1625,11 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                       ),
                     ),
                   ),
-                if (focusNode.hasFocus) ...[
-                  const SizedBox(width: 6),
-                  InkWell(
-                    onTap: () => focusNode.unfocus(),
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF00897B).withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Text(
-                        'Done',
-                        style: TextStyle(fontSize: 11, color: Color(0xFF00897B), fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                ],
               ],
             );
           },
         ),
       ],
-    );
-  }
-
-  void _showFullImage(BuildContext context, String path) {
-    showDialog<void>(
-      context: context,
-      builder: (context) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: EdgeInsets.zero,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            InteractiveViewer(
-              panEnabled: true,
-              minScale: 0.5,
-              maxScale: 4,
-              child: (kIsWeb || path.startsWith('http'))
-                  ? Image.network(
-                      path,
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) => const Center(
-                        child: Icon(Icons.broken_image, color: Colors.white, size: 48),
-                      ),
-                    )
-                  : Image.file(
-                      File(path),
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) => const Center(
-                        child: Icon(Icons.broken_image, color: Colors.white, size: 48),
-                      ),
-                    ),
-            ),
-            Positioned(
-              top: 40,
-              right: 20,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(30),
-                ),
-                child: IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white, size: 24),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1848,100 +1702,88 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     return button;
   }
 
-  /// Compresses the closure photo locally and returns the local file path.
-  /// Uses the same compression quality (85) as main observation photos.
-  Future<String?> _compressClosurePhotoLocally(XFile imageFile) async {
-    try {
-      if (kIsWeb) {
-        // Web: Skip compression, return path directly (blob URL)
-        return imageFile.path;
-      }
-      
-      // Mobile: Compress and save locally
-      final appDir = await getApplicationDocumentsDirectory();
-      final taskId = (widget.taskData['id'] as String?) ?? 'task';
-      final fileName = '${taskId}_closure_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final targetPath = p.join(appDir.path, fileName);
-      
-      try {
-        final compressedFile = await FlutterImageCompress.compressAndGetFile(
-          imageFile.path,
-          targetPath,
-          quality: 85, // Match main observation photo quality
-        );
-        if (compressedFile != null && await File(compressedFile.path).exists()) {
-          return compressedFile.path;
-        }
-      } catch (compressErr) {
-        debugPrint('⚠️ Closure image compression failed: $compressErr, falling back to copy');
-      }
+  void _syncClosureAutoSave({bool shouldSetState = true}) {
+    final remark = _closureRemarkController.text.trim();
+    final photoPath = _closurePhotoPath;
+    final hasPhoto = photoPath != null && photoPath.isNotEmpty;
+    final isComplete = remark.isNotEmpty && hasPhoto;
+    final wasCorrected = widget.initialAnswer['is_corrected'] == true;
 
-      // Fallback: Copy original file directly
-      try {
-        final originalFile = File(imageFile.path);
-        if (await originalFile.exists()) {
-          final copied = await originalFile.copy(targetPath);
-          return copied.path;
-        }
-      } catch (copyErr) {
-        debugPrint('⚠️ Error copying original closure image: $copyErr');
-      }
-      
-      return imageFile.path;
-    } catch (e) {
-      debugPrint('Error compressing closure photo: $e');
-      return imageFile.path;
+    if (hasPhoto && !photoPath.startsWith('http')) {
+      widget.onAnswerChanged('closure_photo_local_path', photoPath, shouldSetState: false);
+      widget.onAnswerChanged('closure_photos', <String>[photoPath], shouldSetState: false);
+    } else if (hasPhoto) {
+      widget.onAnswerChanged('closure_photo_local_path', null, shouldSetState: false);
+      widget.onAnswerChanged('closure_photos', <String>[photoPath], shouldSetState: false);
+    } else {
+      widget.onAnswerChanged('closure_photo_local_path', null, shouldSetState: false);
+      widget.onAnswerChanged('closure_photos', <String>[], shouldSetState: false);
     }
+
+    widget.onAnswerChanged('closure_remark', remark, shouldSetState: false);
+    if (_closureRootCause != null) {
+      widget.onAnswerChanged('root_cause', _closureRootCause, shouldSetState: false);
+    }
+    widget.onAnswerChanged('closure_status', isComplete ? 'Closed' : null, shouldSetState: false);
+    if (isComplete) {
+      widget.onAnswerChanged('status', 'Not OK', shouldSetState: false);
+    }
+    widget.onAnswerChanged(
+      'is_corrected',
+      isComplete,
+      shouldSetState: shouldSetState || isComplete != wasCorrected,
+    );
   }
 
-  Future<void> _saveInlineClosure() async {
-    final messenger = ScaffoldMessenger.of(context);
-    final remark = _closureRemarkController.text.trim();
-    if (remark.isEmpty) {
-      messenger.showSnackBar(const SnackBar(content: Text('Please enter a remark')));
-      return;
-    }
-    if (_pickedClosureImage == null && _closurePhotoPath == null) {
-      messenger.showSnackBar(const SnackBar(content: Text('Please take a proof photo')));
-      return;
+  Future<void> _pickClosurePhoto() async {
+    final savedPath = await PhotoCaptureService.captureOrPickPhoto(
+      context,
+      filePrefix: '${widget.taskId}_closure',
+    );
+    if (savedPath == null || !mounted) return;
+
+    final previousPath = _closurePhotoPath;
+    if (!kIsWeb && previousPath != null && previousPath != savedPath && !previousPath.startsWith('http')) {
+      try {
+        final oldFile = File(previousPath);
+        if (await oldFile.exists()) {
+          await oldFile.delete();
+        }
+      } catch (e) {
+        debugPrint('Error deleting previous closure photo: $e');
+      }
     }
 
-    var localPath = _closurePhotoPath;
-    if (_pickedClosureImage != null) {
-      setState(() => _isSavingClosure = true);
-      localPath = await _compressClosurePhotoLocally(_pickedClosureImage!);
-      if (mounted) setState(() => _isSavingClosure = false);
-    }
+    if (!mounted) return;
+    setState(() {
+      _closurePhotoPath = savedPath;
+    });
+    _syncClosureAutoSave();
+  }
 
-    if (localPath == null) {
-      messenger.showSnackBar(const SnackBar(content: Text('Failed to save photo')));
-      return;
+  Future<void> _removeClosurePhoto() async {
+    final existingPath = _closurePhotoPath;
+    if (!kIsWeb && existingPath != null && existingPath.isNotEmpty && !existingPath.startsWith('http')) {
+      try {
+        final file = File(existingPath);
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (e) {
+        debugPrint('Error deleting closure photo: $e');
+      }
     }
-
-    widget.onAnswerChanged('closure_photo_local_path', localPath);
-    widget.onAnswerChanged('closure_photos', <String>[localPath]);
-    widget.onAnswerChanged('closure_remark', remark);
-    if (_closureRootCause != null) {
-      widget.onAnswerChanged('root_cause', _closureRootCause);
-    }
-    widget.onAnswerChanged('closure_status', 'Closed');
-    widget.onAnswerChanged('is_corrected', true);
-    widget.onAnswerChanged('status', 'Not OK');
-
-    if (mounted) {
-      setState(() {
-        _closurePhotoPath = localPath;
-        _pickedClosureImage = null;
-        _isClosureFormOpen = false;
-      });
-    }
+    if (!mounted) return;
+    setState(() {
+      _closurePhotoPath = null;
+    });
+    _syncClosureAutoSave();
   }
 
   Widget _buildInlineClosureCardBody() {
-    final isCorrected = widget.initialAnswer['is_corrected'] == true;
-    final savedRemark = CanonicalSchema.readClosureRemark(widget.initialAnswer);
-    final savedPhotos = CanonicalSchema.readClosurePhotos(widget.initialAnswer);
-    final savedPhoto = savedPhotos.isNotEmpty ? savedPhotos.first : null;
+    final remark = _closureRemarkController.text.trim();
+    final hasPhoto = _closurePhotoPath != null && _closurePhotoPath!.isNotEmpty;
+    final isComplete = remark.isNotEmpty && hasPhoto;
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 220),
@@ -1950,45 +1792,29 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (!_isClosureFormOpen) ...[
-            if (isCorrected) ...[
-              Text(
-                'Remark: ${savedRemark.isNotEmpty ? savedRemark : "-"}',
-                style: TextStyle(fontSize: 13, color: Colors.grey[800]),
-              ),
-              if (savedPhoto != null) ...[
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: () => _showFullImage(context, savedPhoto),
-                  icon: const Icon(Icons.image, size: 18),
-                  label: const Text('View Proof'),
-                ),
-              ],
-              const SizedBox(height: 10),
-            ],
             ElevatedButton(
               onPressed: () {
                 setState(() {
-                  _closureRemarkController.text = savedRemark;
-                  _closurePhotoPath = savedPhoto;
-                  _closureRootCause = widget.initialAnswer['root_cause'] as String?;
-                  _pickedClosureImage = null;
                   _isClosureFormOpen = true;
                 });
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: isCorrected ? Colors.grey[200] : const Color(0xFF00897B),
-                foregroundColor: isCorrected ? Colors.black : Colors.white,
+                backgroundColor: const Color(0xFF00897B),
+                foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 11),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              child: Text(
-                isCorrected ? 'Edit Closure' : 'Add Closure',
-                style: const TextStyle(fontWeight: FontWeight.w600),
+              child: const Text(
+                'Add Closure',
+                style: TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
           ] else ...[
             TextField(
               controller: _closureRemarkController,
+              focusNode: _closureRemarkFocusNode,
+              onChanged: (_) => _syncClosureAutoSave(shouldSetState: false),
+              onTapOutside: (_) => FocusScope.of(context).unfocus(),
               style: const TextStyle(fontSize: 13.5, fontFamily: 'Outfit'),
               decoration: InputDecoration(
                 labelText: 'How was it fixed?',
@@ -2033,7 +1859,10 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                 items: widget.rootCauses
                     .map((cause) => DropdownMenuItem(value: cause, child: Text(cause)))
                     .toList(),
-                onChanged: (val) => setState(() => _closureRootCause = val),
+                onChanged: (val) {
+                  setState(() => _closureRootCause = val);
+                  _syncClosureAutoSave();
+                },
               ),
             ],
             const SizedBox(height: 12),
@@ -2043,20 +1872,9 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
             ),
             const SizedBox(height: 6),
             InkWell(
-              onTap: _isSavingClosure
-                  ? null
-                  : () async {
-                      final source = await _selectPhotoSource(context);
-                      if (source == null) return;
-                      final picker = ImagePicker();
-                      final image = await picker.pickImage(source: source);
-                      if (image != null && mounted) {
-                        setState(() {
-                          _pickedClosureImage = image;
-                          _closurePhotoPath = null;
-                        });
-                      }
-                    },
+              onTap: hasPhoto
+                  ? () => PhotoViewerDialog.showSingle(context, _closurePhotoPath!)
+                  : _pickClosurePhoto,
               borderRadius: BorderRadius.circular(12),
               child: Stack(
                 children: [
@@ -2073,48 +1891,35 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                     ),
                     clipBehavior: Clip.antiAlias,
                     alignment: Alignment.center,
-                    child: _pickedClosureImage != null
-                        ? (kIsWeb || _pickedClosureImage!.path.startsWith('http')
-                            ? Image.network(_pickedClosureImage!.path, fit: BoxFit.cover, width: double.infinity, height: 88)
-                            : Image.file(File(_pickedClosureImage!.path), fit: BoxFit.cover, width: double.infinity, height: 88))
-                        : _closurePhotoPath != null
-                            ? (kIsWeb || _closurePhotoPath!.startsWith('http')
-                                ? Image.network(_closurePhotoPath!, fit: BoxFit.cover, width: double.infinity, height: 88)
-                                : Image.file(File(_closurePhotoPath!), fit: BoxFit.cover, width: double.infinity, height: 88))
-                            : Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(8),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF00897B).withValues(alpha: 0.12),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(Icons.add_a_photo_outlined, color: Color(0xFF00897B), size: 20),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  const Text(
-                                    'Tap to Add Proof',
-                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F766E)),
-                                  ),
-                                  Text(
-                                    'Camera or Gallery',
-                                    style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
-                                  ),
-                                ],
+                    child: hasPhoto
+                        ? (kIsWeb || _closurePhotoPath!.startsWith('http')
+                            ? Image.network(_closurePhotoPath!, fit: BoxFit.cover, width: double.infinity, height: 88)
+                            : Image.file(File(_closurePhotoPath!), fit: BoxFit.cover, width: double.infinity, height: 88))
+                        : Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF00897B).withValues(alpha: 0.12),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(Icons.add_a_photo_outlined, color: Color(0xFF00897B), size: 20),
                               ),
+                              const SizedBox(height: 5),
+                              const Text(
+                                'Tap to Add Proof',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F766E)),
+                              ),
+                            ],
+                          ),
                   ),
-                  if (_pickedClosureImage != null || _closurePhotoPath != null)
+                  if (hasPhoto) ...[
                     Positioned(
                       top: 6,
                       right: 6,
                       child: GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _pickedClosureImage = null;
-                            _closurePhotoPath = null;
-                          });
-                        },
+                        onTap: _removeClosurePhoto,
                         child: Container(
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
@@ -2131,38 +1936,69 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                         ),
                       ),
                     ),
+                    Positioned(
+                      bottom: 6,
+                      right: 6,
+                      child: GestureDetector(
+                        onTap: _pickClosurePhoto,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.camera_alt, color: Colors.white, size: 12),
+                              SizedBox(width: 4),
+                              Text(
+                                'Retake',
+                                style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: _isSavingClosure
-                      ? null
-                      : () => setState(() {
-                            _isClosureFormOpen = false;
-                          }),
-                  child: const Text('Cancel'),
-                ),
-                const SizedBox(width: 8),
-                ElevatedButton(
-                  onPressed: _isSavingClosure ? null : _saveInlineClosure,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF00897B),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  child: _isSavingClosure
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                        )
-                      : const Text('Save Closure', style: TextStyle(fontWeight: FontWeight.w600)),
-                ),
-              ],
+            const SizedBox(height: 8),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _closureRemarkController,
+              builder: (context, textVal, _) {
+                final liveRemark = textVal.text.trim();
+                final liveComplete = liveRemark.isNotEmpty && hasPhoto;
+                final statusText = liveComplete
+                    ? 'Auto-saved • Closure marked Closed'
+                    : liveRemark.isEmpty && !hasPhoto
+                        ? 'Auto-saves as you enter remark & proof photo'
+                        : liveRemark.isEmpty
+                            ? 'Auto-saved • Enter remark to mark Closed'
+                            : 'Auto-saved • Add proof photo to mark Closed';
+                return Row(
+                  children: [
+                    Icon(
+                      liveComplete || isComplete ? Icons.check_circle : Icons.sync,
+                      size: 13,
+                      color: liveComplete || isComplete ? Colors.green[700] : Colors.grey[600],
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        statusText,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: liveComplete || isComplete ? Colors.green[700] : Colors.grey[600],
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ],
         ],
