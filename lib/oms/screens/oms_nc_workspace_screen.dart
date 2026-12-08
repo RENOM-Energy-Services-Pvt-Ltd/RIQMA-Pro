@@ -818,12 +818,6 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    if (item.ncUniqueId.isNotEmpty)
-                      _buildMetaPill(
-                        Icons.tag_rounded,
-                        item.ncUniqueId,
-                        const Color(0xFF00695C),
-                      ),
                     _buildMetaPill(
                       Icons.folder_outlined,
                       item.mainCategory,

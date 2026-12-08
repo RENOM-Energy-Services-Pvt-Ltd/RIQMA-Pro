@@ -14,6 +14,7 @@ import '../../services/activity_log_service.dart';
 import '../../services/app_update_service.dart';
 import '../../services/renom_auth_service.dart';
 import '../../widgets/flipkart_bottom_nav_bar.dart';
+import '../../widgets/logout_confirmation_dialog.dart';
 import '../../widgets/update_dialog.dart';
 import 'services/manager_audit_service.dart';
 import 'services/manager_planning_service.dart';
@@ -127,25 +128,13 @@ class _ManagementShellState extends State<ManagementShell> {
     BuildContext context,
     UserSession session,
   ) async {
-    final shouldLogout = await showDialog<bool>(
-      context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('Logout'),
-        content: const Text('Are you sure you want to logout?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('No'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Yes'),
-          ),
-        ],
-      ),
+    final shouldLogout = await LogoutConfirmationDialog.show(
+      context,
+      userName: session.name,
+      roleLabel: session.roleLabel,
     );
 
-    if (shouldLogout == true) {
+    if (shouldLogout) {
       await ActivityLogService.instance.logActivity(
         actionType: 'LOGOUT',
         description: 'User ${session.name} (${session.roleLabel}) logged out',

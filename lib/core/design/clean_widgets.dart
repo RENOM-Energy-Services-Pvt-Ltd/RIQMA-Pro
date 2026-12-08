@@ -494,21 +494,22 @@ class CleanEmptyState extends StatelessWidget {
   /// Primary empty message.
   final String title;
 
-  /// Supporting explanation text.
-  final String subtitle;
+  /// Optional supporting explanation text.
+  final String? subtitle;
 
   /// Creates a [CleanEmptyState].
   const CleanEmptyState({
     required this.title,
-    required this.subtitle,
+    this.subtitle,
     super.key,
   });
 
   @override
   Widget build(BuildContext context) {
+    final sub = subtitle;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       decoration: BoxDecoration(
         color: AppDesignTokens.cardSurface(context),
         borderRadius: BorderRadius.circular(14),
@@ -521,21 +522,23 @@ class CleanEmptyState extends StatelessWidget {
             title,
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 15,
+              fontSize: 14.5,
               fontWeight: FontWeight.w700,
               color: AppDesignTokens.primaryText(context),
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            subtitle,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12.5,
-              height: 1.4,
-              color: AppDesignTokens.mutedText(context),
+          if (sub != null && sub.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              sub,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.4,
+                color: AppDesignTokens.mutedText(context),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

@@ -9,6 +9,7 @@ class TurbineScoreEntry {
   final double overallScore;
   final double workmanScore;
   final double overallCompliance;
+  final double workmanCompliance;
   final int totalNcs;
   final int closedNcs;
   final int openCf;
@@ -26,6 +27,7 @@ class TurbineScoreEntry {
     required this.openCf,
     required this.openMcf,
     required this.openAobs,
+    this.workmanCompliance = 0.0,
   });
 
   double get closureRate => totalNcs > 0 ? (closedNcs / totalNcs) * 100.0 : 100.0;
@@ -207,6 +209,10 @@ class OmsScoreSummary {
           acc.overallCompSum += oComp;
           acc.overallCompCount++;
         }
+        if (wComp > 0 || wScore > 0) {
+          acc.workmanCompSum += wComp;
+          acc.workmanCompCount++;
+        }
       }
     }
 
@@ -286,6 +292,8 @@ class OmsScoreSummary {
             a.workmanScoreCount > 0 ? a.workmanScoreSum / a.workmanScoreCount : 0.0,
         overallCompliance:
             a.overallCompCount > 0 ? a.overallCompSum / a.overallCompCount : 0.0,
+        workmanCompliance:
+            a.workmanCompCount > 0 ? a.workmanCompSum / a.workmanCompCount : 0.0,
         totalNcs: a.totalNcs,
         closedNcs: a.closedNcs,
         openCf: a.openCf,
@@ -353,6 +361,8 @@ class _TurbineAuditAccumulator {
   int workmanScoreCount = 0;
   double overallCompSum = 0;
   int overallCompCount = 0;
+  double workmanCompSum = 0;
+  int workmanCompCount = 0;
   int totalNcs = 0;
   int closedNcs = 0;
   int openCf = 0;

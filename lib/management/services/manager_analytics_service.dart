@@ -70,8 +70,17 @@ class SitePerformanceStat {
   /// Approved audit count.
   final int completed;
 
+  /// Average overall score out of 15.0.
+  final double avgOverallScore;
+
   /// Average overall compliance %.
   final double avgCompliancePct;
+
+  /// Average workman score out of 15.0.
+  final double avgWorkmanScore;
+
+  /// Average workman compliance %.
+  final double avgWorkmanCompliancePct;
 
   /// Open NC count.
   final int openNcs;
@@ -82,7 +91,10 @@ class SitePerformanceStat {
     required this.stateName,
     required this.planned,
     required this.completed,
+    required this.avgOverallScore,
     required this.avgCompliancePct,
+    required this.avgWorkmanScore,
+    required this.avgWorkmanCompliancePct,
     required this.openNcs,
   });
 
@@ -109,8 +121,11 @@ class AuditorPerformanceStat {
   /// Returned-for-correction audits.
   final int corrections;
 
-  /// Average score out of 15.
+  /// Average overall score out of 15.
   final double avgScore;
+
+  /// Average workman score out of 15.
+  final double avgWorkmanScore;
 
   /// Creates an [AuditorPerformanceStat].
   const AuditorPerformanceStat({
@@ -119,6 +134,7 @@ class AuditorPerformanceStat {
     required this.approved,
     required this.corrections,
     required this.avgScore,
+    required this.avgWorkmanScore,
   });
 }
 
@@ -157,8 +173,14 @@ class ManagementAnalyticsReport {
   /// Average overall score out of 15.0 across approved audits.
   final double avgOverallScore;
 
-  /// Average compliance % across approved audits.
+  /// Average overall compliance % across approved audits.
   final double avgCompliancePct;
+
+  /// Average workman score out of 15.0 across approved audits.
+  final double avgWorkmanScore;
+
+  /// Average workman compliance % across approved audits.
+  final double avgWorkmanCompliancePct;
 
   /// Total NCs across approved audits.
   final int totalNcs;
@@ -202,6 +224,8 @@ class ManagementAnalyticsReport {
     required this.pendingPlansCount,
     required this.avgOverallScore,
     required this.avgCompliancePct,
+    required this.avgWorkmanScore,
+    required this.avgWorkmanCompliancePct,
     required this.totalNcs,
     required this.cfCount,
     required this.mcfCount,
@@ -339,6 +363,8 @@ class ManagerAnalyticsService {
     var totalApprovedAudits = 0;
     var sumScore = 0.0;
     var sumCompliance = 0.0;
+    var sumWorkmanScore = 0.0;
+    var sumWorkmanCompliance = 0.0;
     var cfCount = 0;
     var mcfCount = 0;
     var aobsCount = 0;
@@ -347,7 +373,10 @@ class ManagerAnalyticsService {
 
     final monthlyApproved = <int, int>{};
     final siteCompleted = <String, int>{};
+    final siteOverallScoreSum = <String, double>{};
     final siteComplianceSum = <String, double>{};
+    final siteWorkmanScoreSum = <String, double>{};
+    final siteWorkmanComplianceSum = <String, double>{};
     final siteOpenNcs = <String, int>{};
     final ncCategoryCounts = <String, int>{};
 
@@ -365,8 +394,10 @@ class ManagerAnalyticsService {
         );
         am.submitted++;
         if (a.bucket == AuditReviewBucket.approved) {
-          am.approved++;
-          am.scoreSum += a.scoreSummary.overallScore;
+          am.recordApproved(
+            a.scoreSummary.overallScore,
+            a.scoreSummary.workmanScore,
+          );
         } else if (a.bucket == AuditReviewBucket.correction) {
           am.corrections++;
         }
@@ -376,6 +407,8 @@ class ManagerAnalyticsService {
         totalApprovedAudits++;
         sumScore += a.scoreSummary.overallScore;
         sumCompliance += a.scoreSummary.overallCompliance;
+        sumWorkmanScore += a.scoreSummary.workmanScore;
+        sumWorkmanCompliance += a.scoreSummary.workmanCompliance;
         cfCount += a.scoreSummary.cfCount;
         mcfCount += a.scoreSummary.mcfCount;
         aobsCount += a.scoreSummary.aobsCount;
@@ -386,8 +419,15 @@ class ManagerAnalyticsService {
         monthlyApproved[m] = (monthlyApproved[m] ?? 0) + 1;
 
         siteCompleted[a.site] = (siteCompleted[a.site] ?? 0) + 1;
+        siteOverallScoreSum[a.site] =
+            (siteOverallScoreSum[a.site] ?? 0.0) + a.scoreSummary.overallScore;
         siteComplianceSum[a.site] =
             (siteComplianceSum[a.site] ?? 0.0) + a.scoreSummary.overallCompliance;
+        siteWorkmanScoreSum[a.site] =
+            (siteWorkmanScoreSum[a.site] ?? 0.0) + a.scoreSummary.workmanScore;
+        siteWorkmanComplianceSum[a.site] =
+            (siteWorkmanComplianceSum[a.site] ?? 0.0) +
+                a.scoreSummary.workmanCompliance;
         siteOpenNcs[a.site] =
             (siteOpenNcs[a.site] ?? 0) + a.scoreSummary.openNcCount;
         if (a.state.isNotEmpty) {
@@ -413,6 +453,14 @@ class ManagerAnalyticsService {
     final avgCompliancePct = totalApprovedAudits > 0
         ? double.parse((sumCompliance / totalApprovedAudits).toStringAsFixed(1))
         : 0.0;
+    final avgWorkmanScore = totalApprovedAudits > 0
+        ? double.parse((sumWorkmanScore / totalApprovedAudits).toStringAsFixed(1))
+        : 0.0;
+    final avgWorkmanCompliancePct = totalApprovedAudits > 0
+        ? double.parse(
+            (sumWorkmanCompliance / totalApprovedAudits).toStringAsFixed(1),
+          )
+        : 0.0;
     final totalNcs = openNcs + onSpotClosedNcs;
     final onSpotClosureRatePct =
         totalNcs > 0 ? ((onSpotClosedNcs / totalNcs) * 100).round() : 0;
@@ -435,15 +483,27 @@ class ManagerAnalyticsService {
     final siteRankings = allSites.map((siteName) {
       final planned = sitePlanned[siteName] ?? 0;
       final completed = siteCompleted[siteName] ?? 0;
+      final avgOver = completed > 0
+          ? (siteOverallScoreSum[siteName] ?? 0.0) / completed
+          : 0.0;
       final avgComp = completed > 0
           ? (siteComplianceSum[siteName] ?? 0.0) / completed
+          : 0.0;
+      final avgWork = completed > 0
+          ? (siteWorkmanScoreSum[siteName] ?? 0.0) / completed
+          : 0.0;
+      final avgWorkComp = completed > 0
+          ? (siteWorkmanComplianceSum[siteName] ?? 0.0) / completed
           : 0.0;
       return SitePerformanceStat(
         siteName: siteName,
         stateName: siteStates[siteName] ?? '',
         planned: planned,
         completed: completed,
+        avgOverallScore: double.parse(avgOver.toStringAsFixed(1)),
         avgCompliancePct: double.parse(avgComp.toStringAsFixed(1)),
+        avgWorkmanScore: double.parse(avgWork.toStringAsFixed(1)),
+        avgWorkmanCompliancePct: double.parse(avgWorkComp.toStringAsFixed(1)),
         openNcs: siteOpenNcs[siteName] ?? 0,
       );
     }).toList()
@@ -457,12 +517,16 @@ class ManagerAnalyticsService {
       final avg = m.approved > 0
           ? double.parse((m.scoreSum / m.approved).toStringAsFixed(1))
           : 0.0;
+      final avgWork = m.approved > 0
+          ? double.parse((m.workmanScoreSum / m.approved).toStringAsFixed(1))
+          : 0.0;
       return AuditorPerformanceStat(
         auditorName: m.name,
         submitted: m.submitted,
         approved: m.approved,
         corrections: m.corrections,
         avgScore: avg,
+        avgWorkmanScore: avgWork,
       );
     }).toList()
       ..sort((a, b) => b.submitted.compareTo(a.submitted));
@@ -480,6 +544,8 @@ class ManagerAnalyticsService {
       pendingPlansCount: pendingPlansCount,
       avgOverallScore: avgOverallScore,
       avgCompliancePct: avgCompliancePct,
+      avgWorkmanScore: avgWorkmanScore,
+      avgWorkmanCompliancePct: avgWorkmanCompliancePct,
       totalNcs: totalNcs,
       cfCount: cfCount,
       mcfCount: mcfCount,
@@ -501,6 +567,13 @@ class _AuditorMutable {
   int approved = 0;
   int corrections = 0;
   double scoreSum = 0.0;
+  double workmanScoreSum = 0.0;
 
   _AuditorMutable(this.name);
+
+  void recordApproved(double overallScore, double workmanScore) {
+    approved++;
+    scoreSum += overallScore;
+    workmanScoreSum += workmanScore;
+  }
 }

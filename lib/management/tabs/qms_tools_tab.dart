@@ -46,31 +46,16 @@ class QmsToolsTab extends StatelessWidget {
                     label: 'QMS TOOLS',
                     tone: CleanBadgeTone.info,
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
                   Text(
                     'Coming Soon',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 24,
+                      fontSize: 22,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.4,
                       color: AppDesignTokens.primaryText(context),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Additional Quality Management System tools will be available here in upcoming releases.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      height: 1.5,
-                      color: AppDesignTokens.mutedText(context),
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  const CleanStatusPill(
-                    label: 'IN DEVELOPMENT',
-                    tone: CleanBadgeTone.neutral,
                   ),
                 ],
               ),

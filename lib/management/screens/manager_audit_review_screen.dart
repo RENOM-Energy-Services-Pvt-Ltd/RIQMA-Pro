@@ -169,11 +169,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                 ),
                 const SizedBox(height: 10),
                 if (filteredTasks.isEmpty)
-                  const CleanEmptyState(
-                    title: 'No matching checkpoints',
-                    subtitle:
-                        'Change the checkpoint filter above to inspect other items.',
-                  )
+                  const CleanEmptyState(title: 'No matching checkpoints')
                 else
                   ...filteredTasks.map((t) => _buildTaskCard(context, t)),
               ],
@@ -653,28 +649,6 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    if (task.ncUniqueId.isNotEmpty) ...[
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 4),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF00897B).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Text(
-                          task.ncUniqueId,
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF00695C),
-                          ),
-                        ),
-                      ),
-                    ],
                     Text(
                       task.question,
                       style: TextStyle(
@@ -986,22 +960,6 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                         ),
                       ),
                     ),
-                    Positioned(
-                      right: 4,
-                      bottom: 4,
-                      child: Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: Colors.black54,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: const Icon(
-                          Icons.zoom_in_rounded,
-                          size: 13,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -1217,14 +1175,6 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                         color: AppDesignTokens.primaryText(context),
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Select quick remarks or enter clear instructions for the auditor.',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: AppDesignTokens.mutedText(context),
-                      ),
-                    ),
                     const SizedBox(height: 12),
                     Wrap(
                       spacing: 8,
@@ -1355,7 +1305,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Approve Audit & Sync MIS',
+                  'Approve Audit',
                   style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
@@ -1377,25 +1327,19 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                     items: [
                       CleanKeyValue(
                         label: 'Overall Score',
-                        value: '${summary.overallScore}/15',
+                        value:
+                            '${summary.overallScore}/15 (${summary.overallCompliance.round()}%)',
                       ),
                       CleanKeyValue(
                         label: 'Workman Score',
-                        value: '${summary.workmanScore}/15',
+                        value:
+                            '${summary.workmanScore}/15 (${summary.workmanCompliance.round()}%)',
                       ),
                       CleanKeyValue(
                         label: 'Total NCs',
                         value: '${summary.totalNcCount}',
                       ),
                     ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Approving will mark this audit approved and sync flattened NC records to SQA RIQMA MIS.',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: AppDesignTokens.mutedText(context),
                   ),
                 ),
                 const SizedBox(height: 12),

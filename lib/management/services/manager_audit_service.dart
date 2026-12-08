@@ -206,6 +206,9 @@ class AuditSubmissionItem {
   /// Computed 15-point score & NC summary.
   final AuditScoreSummary scoreSummary;
 
+  /// Standardized Audit Unique ID (`AUD-...`), read at data/service level.
+  final String auditUniqueId;
+
   /// Creates an [AuditSubmissionItem].
   const AuditSubmissionItem({
     required this.id,
@@ -234,6 +237,7 @@ class AuditSubmissionItem {
     required this.actualMaintenanceDate,
     required this.tasks,
     required this.scoreSummary,
+    this.auditUniqueId = '',
   });
 
   /// Constructs an [AuditSubmissionItem] from a raw map and document ID.
@@ -347,6 +351,7 @@ class AuditSubmissionItem {
 
     return AuditSubmissionItem(
       id: id,
+      auditUniqueId: CanonicalSchema.readAuditUniqueId(data),
       raw: data,
       state: resolvedState,
       site: resolvedSite,

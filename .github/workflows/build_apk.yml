@@ -60,10 +60,11 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - Automatic role-based workspace routing and non-territorial Admin/HO state handling
-            - OMS 2-column Main/Sub-Category NC navigation and dynamic score calculation
-            - Manager Reviews NC Approvals switcher integration
-            - Splash screen, Settings, and OMS/Management UI refinements
+            - Custom Lottie login loading animation, offline network check, and explicit auth validation messages
+            - Redesigned wind farm splash screen with direct logo placement, foundations, USS grid, trees, and huts
+            - Paired Overall and Workman quality scores across Home, Reviews, Analytics, and OMS Score screens
+            - Cleaner Manager workspace UI/UX and upgraded Logout confirmation dialog
+            - Checkpoint visibility enforcement and backend Unique NC/Audit ID sync
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

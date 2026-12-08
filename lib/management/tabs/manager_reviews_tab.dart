@@ -455,11 +455,7 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
                 ? ListView(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
                     children: const [
-                      CleanEmptyState(
-                        title: 'No audits in this view',
-                        subtitle:
-                            'Try switching status tabs or clearing active filters.',
-                      ),
+                      CleanEmptyState(title: 'No audits in this view'),
                     ],
                   )
                 : ListView.builder(
@@ -542,7 +538,7 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
                             Text(
                               [audit.turbineModel, audit.state]
                                   .where((s) => s.isNotEmpty)
-                                  .join('  /  '),
+                                  .join(', '),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -565,7 +561,7 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
                 ),
                 const SizedBox(height: 12),
                 CleanKeyValueGrid(
-                  columns: 3,
+                  columns: 2,
                   items: [
                     CleanKeyValue(label: 'Auditor', value: audit.auditorName),
                     CleanKeyValue(
@@ -573,9 +569,14 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
                       value: DateFormat('dd MMM yyyy').format(audit.auditDate),
                     ),
                     CleanKeyValue(
-                      label: 'Score',
+                      label: 'Overall Score',
                       value:
                           '${summary.overallScore}/15 (${summary.overallCompliance.round()}%)',
+                    ),
+                    CleanKeyValue(
+                      label: 'Workman Score',
+                      value:
+                          '${summary.workmanScore}/15 (${summary.workmanCompliance.round()}%)',
                     ),
                   ],
                 ),

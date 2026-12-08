@@ -807,6 +807,10 @@ class OmsNcRepository {
         <String, dynamic>{
           'doc_id': item.compositeId,
           'audit_id': item.auditId,
+          if (item.auditUniqueId.isNotEmpty)
+            CanonicalSchema.auditUniqueId: item.auditUniqueId,
+          if (item.ncUniqueId.isNotEmpty)
+            CanonicalSchema.ncUniqueId: item.ncUniqueId,
           'task_key': item.taskKey,
           'state': item.state,
           'site': item.site,

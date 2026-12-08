@@ -365,11 +365,7 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
                 ? ListView(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
                     children: const [
-                      CleanEmptyState(
-                        title: 'No plans found',
-                        subtitle:
-                            'No audit plans match the selected status or filters.',
-                      ),
+                      CleanEmptyState(title: 'No plans found'),
                     ],
                   )
                 : ListView.builder(

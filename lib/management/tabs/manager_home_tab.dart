@@ -76,7 +76,7 @@ class ManagerHomeTab extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'Admin',
+                  'Overview',
                   style: TextStyle(
                     fontSize: 21,
                     fontWeight: FontWeight.w800,
@@ -158,22 +158,48 @@ class ManagerHomeTab extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+
+          // Quality Score Pair
+          Row(
+            children: [
+              Expanded(
+                child: CleanMetricCard(
+                  label: 'Overall Score',
+                  value: '${report.avgOverallScore}/15',
+                  subtext: '${report.avgCompliancePct}% compliance',
+                  accentColor: AppDesignTokens.badgeColors(
+                    context,
+                    CleanBadgeTone.approved,
+                  ).fg,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: CleanMetricCard(
+                  label: 'Workman Score',
+                  value: '${report.avgWorkmanScore}/15',
+                  subtext: '${report.avgWorkmanCompliancePct}% compliance',
+                  accentColor: AppDesignTokens.badgeColors(
+                    context,
+                    CleanBadgeTone.info,
+                  ).fg,
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 22),
 
           // Awaiting Review Queue
           CleanSectionHeader(
-            title: 'Awaiting Your Review',
+            title: 'Awaiting Review',
             trailingText: pendingAudits.isNotEmpty ? 'View all' : null,
             onTrailingTap:
                 pendingAudits.isNotEmpty ? onOpenPendingReviews : null,
           ),
           const SizedBox(height: 10),
           if (pendingAudits.isEmpty)
-            const CleanEmptyState(
-              title: 'No audits pending review',
-              subtitle:
-                  'Submitted audits awaiting manager review will appear here.',
-            )
+            const CleanEmptyState(title: 'No audits pending review')
           else
             ...pendingAudits.take(5).map((audit) {
               return _buildPendingAuditTile(context, audit);
@@ -188,10 +214,7 @@ class ManagerHomeTab extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           if (report.siteRankings.isEmpty)
-            const CleanEmptyState(
-              title: 'No site plans yet',
-              subtitle: 'Site completion metrics appear once plans are approved.',
-            )
+            const CleanEmptyState(title: 'No site plans yet')
           else
             ...report.siteRankings.take(5).map((site) {
               return _buildSiteProgressCard(context, site);
@@ -259,7 +282,7 @@ class ManagerHomeTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 CleanKeyValueGrid(
-                  columns: 3,
+                  columns: 2,
                   items: [
                     CleanKeyValue(label: 'Auditor', value: audit.auditorName),
                     CleanKeyValue(
@@ -267,8 +290,14 @@ class ManagerHomeTab extends StatelessWidget {
                       value: DateFormat('dd MMM yyyy').format(audit.auditDate),
                     ),
                     CleanKeyValue(
-                      label: 'Score',
-                      value: '${summary.overallScore}/15',
+                      label: 'Overall Score',
+                      value:
+                          '${summary.overallScore}/15 (${summary.overallCompliance.round()}%)',
+                    ),
+                    CleanKeyValue(
+                      label: 'Workman Score',
+                      value:
+                          '${summary.workmanScore}/15 (${summary.workmanCompliance.round()}%)',
                     ),
                   ],
                 ),
@@ -379,7 +408,7 @@ class ManagerHomeTab extends StatelessWidget {
           child: CleanMetricCard(
             label: 'OMS NC Closures',
             value: '$count',
-            subtext: 'Auditor-verified closures ready for final approval',
+            subtext: 'Ready for final approval',
             accentColor: colors.fg,
             onTap: () {
               Navigator.push(

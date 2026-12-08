@@ -972,11 +972,10 @@ class HomeTab extends StatelessWidget {
   }
 
   Widget _buildNcPointItem(BuildContext context, Map<String, dynamic> nc, int index) {
-    final question = CanonicalSchema.readCheckpoint(nc).isNotEmpty
-        ? CanonicalSchema.readCheckpoint(nc)
-        : 'Non-Conformance Item';
     final subCategory = CanonicalSchema.readSubCategory(nc);
     final observation = CanonicalSchema.readObservation(nc);
+    final displayObservation =
+        observation.isNotEmpty ? observation : 'No NC observation recorded.';
     final remarks = (nc['remarks'] ?? '').toString().trim();
     final photos = (nc['collected_photos'] as List<String>?) ?? [];
     final isCorrected = nc['is_corrected'] == true;
@@ -1000,7 +999,7 @@ class HomeTab extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header Row: NC Index, Question, Status badge
+          // Header Row: NC Index, Observation, Status badge (no checkpoint/task name)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1023,7 +1022,7 @@ class HomeTab extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  question,
+                  displayObservation,
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -1070,38 +1069,6 @@ class HomeTab extends StatelessWidget {
                   ),
                 ),
               ],
-            ),
-          ],
-
-          // Auditor Observation
-          if (observation.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.amber.shade50.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Colors.amber.shade200),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Observation:',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.amber.shade900,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    observation,
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ],
-              ),
             ),
           ],
 

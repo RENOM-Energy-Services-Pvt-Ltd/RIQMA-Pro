@@ -21,6 +21,7 @@ import 'tabs/audit_tab.dart';
 import 'tabs/home_tab.dart';
 import 'tabs/planning_tab.dart';
 import 'widgets/flipkart_bottom_nav_bar.dart';
+import 'widgets/logout_confirmation_dialog.dart';
 import 'widgets/update_dialog.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -183,25 +184,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _showLogoutConfirmation(BuildContext context) async {
-    final shouldLogout = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Logout'),
-        content: const Text('Are you sure you want to logout?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('No'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Yes'),
-          ),
-        ],
-      ),
+    final session = context.read<UserSessionProvider>().session;
+    final shouldLogout = await LogoutConfirmationDialog.show(
+      context,
+      userName: _getDisplayName(),
+      roleLabel: session?.roleLabel,
     );
 
-    if (shouldLogout == true) {
+    if (shouldLogout) {
       // Log logout event before signing out
       await ActivityLogService.instance.logActivity(
         actionType: 'LOGOUT',

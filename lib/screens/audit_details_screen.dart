@@ -125,17 +125,15 @@ class AuditDetailsScreen extends StatelessWidget {
   }
 
   Widget _buildTaskCard(BuildContext context, Map<String, dynamic> taskData) {
-    final question = (taskData['question'] as String?) ?? 'Unknown Question';
     final status = (taskData['status'] as String?) ?? 'Unknown';
     final remarks = (taskData['remarks'] as String?) ?? '';
-    final observation = (taskData['observation'] as String?) ?? '';
+    final observation = CanonicalSchema.readObservation(taskData);
     final photos = (taskData['photos'] as List<dynamic>?) ?? [];
-    final subCategory = (taskData['sub_category_name'] as String?) ?? '';
+    final subCategory = CanonicalSchema.readSubCategory(taskData);
     
     // Manager Feedback Fields
     final adminStatus = taskData['admin_status'] as String?;
     final adminRemarks = taskData['admin_remarks'] as String?;
-    final ncUniqueId = CanonicalSchema.readNcUniqueId(taskData);
 
     Color statusColor = Colors.grey;
     if (status == 'OK') statusColor = Colors.green;
@@ -143,6 +141,8 @@ class AuditDetailsScreen extends StatelessWidget {
 
     final isCorrection = adminStatus == 'Correction';
     final isApproved = adminStatus == 'Approved';
+    final displayObservation =
+        observation.isNotEmpty ? observation : 'No NC observation recorded.';
 
     return Card(
       margin: const EdgeInsets.only(bottom: 16),
@@ -158,7 +158,7 @@ class AuditDetailsScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Header: Question and Status
+            // Header: NC Observation and Status (no checkpoint/task name or NC ID on UI)
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -166,32 +166,10 @@ class AuditDetailsScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (ncUniqueId.isNotEmpty) ...[
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 4),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF00897B).withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            ncUniqueId,
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF00695C),
-                            ),
-                          ),
-                        ),
-                      ],
                       Text(
-                        question,
+                        displayObservation,
                         style: const TextStyle(
-                          fontSize: 16,
+                          fontSize: 15.5,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -240,16 +218,6 @@ class AuditDetailsScreen extends StatelessWidget {
                 ),
               ],
             ),
-            
-            // Auditor Observation
-            if (observation.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              const Text(
-                'Auditor Observation:',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              Text(observation),
-            ],
 
             // Auditor Remarks
             if (remarks.isNotEmpty) ...[

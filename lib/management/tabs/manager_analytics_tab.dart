@@ -167,15 +167,44 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
           ),
           const SizedBox(height: 16),
 
-          // 2x2 KPI Grid
+          // Quality Score KPI Row
           Row(
             children: [
               Expanded(
                 child: CleanMetricCard(
-                  label: 'Completion Rate',
+                  label: 'Overall Score',
+                  value: '${report.avgOverallScore}/15',
+                  subtext: '${report.avgCompliancePct}% compliance',
+                  accentColor: AppDesignTokens.badgeColors(
+                    context,
+                    CleanBadgeTone.approved,
+                  ).fg,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: CleanMetricCard(
+                  label: 'Workman Score',
+                  value: '${report.avgWorkmanScore}/15',
+                  subtext: '${report.avgWorkmanCompliancePct}% compliance',
+                  accentColor: AppDesignTokens.badgeColors(
+                    context,
+                    CleanBadgeTone.info,
+                  ).fg,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // Operational KPI Row
+          Row(
+            children: [
+              Expanded(
+                child: CleanMetricCard(
+                  label: 'Completion',
                   value: '${report.completionRatePct}%',
                   subtext:
-                      '${report.totalApprovedAudits} of ${report.totalPlanned} planned',
+                      '${report.totalApprovedAudits}/${report.totalPlanned}',
                   progress: report.totalPlanned > 0
                       ? report.totalApprovedAudits / report.totalPlanned
                       : 0.0,
@@ -184,25 +213,9 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
               const SizedBox(width: 10),
               Expanded(
                 child: CleanMetricCard(
-                  label: 'Avg Compliance',
-                  value: '${report.avgCompliancePct}%',
-                  subtext: 'Avg Score ${report.avgOverallScore} / 15',
-                  accentColor: AppDesignTokens.badgeColors(
-                    context,
-                    CleanBadgeTone.approved,
-                  ).fg,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: CleanMetricCard(
                   label: 'Open NCs',
                   value: '${report.openNcs}',
-                  subtext: 'Out of ${report.totalNcs} total NCs',
+                  subtext: 'Of ${report.totalNcs} total',
                   accentColor: report.openNcs > 0
                       ? AppDesignTokens.badgeColors(
                           context,
@@ -214,9 +227,9 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
               const SizedBox(width: 10),
               Expanded(
                 child: CleanMetricCard(
-                  label: 'On-Spot Closure',
+                  label: 'On-Spot',
                   value: '${report.onSpotClosureRatePct}%',
-                  subtext: '${report.onSpotClosedNcs} closed in field',
+                  subtext: '${report.onSpotClosedNcs} closed',
                   accentColor: AppDesignTokens.badgeColors(
                     context,
                     CleanBadgeTone.info,
@@ -252,10 +265,7 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
           ),
           const SizedBox(height: 10),
           if (report.siteRankings.isEmpty)
-            const CleanEmptyState(
-              title: 'No site analytics available',
-              subtitle: 'Site metrics appear when plans or audits match filters.',
-            )
+            const CleanEmptyState(title: 'No site analytics available')
           else
             ...report.siteRankings.take(8).map((s) => _buildSiteCard(context, s)),
           const SizedBox(height: 22),
@@ -264,10 +274,7 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
           const CleanSectionHeader(title: 'Auditor Performance'),
           const SizedBox(height: 10),
           if (report.auditorStats.isEmpty)
-            const CleanEmptyState(
-              title: 'No auditor submissions yet',
-              subtitle: 'Auditor metrics populate once audits are submitted.',
-            )
+            const CleanEmptyState(title: 'No auditor submissions yet')
           else
             _buildAuditorTableCard(context, report.auditorStats),
           const SizedBox(height: 22),
@@ -276,10 +283,7 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
           const CleanSectionHeader(title: 'Top NC Categories'),
           const SizedBox(height: 10),
           if (report.topNcCategories.isEmpty)
-            const CleanEmptyState(
-              title: 'No NC categories recorded',
-              subtitle: 'NC category breakdown appears after approved audits.',
-            )
+            const CleanEmptyState(title: 'No NC categories recorded')
           else
             _buildTopCategoriesCard(context, report.topNcCategories),
         ],
@@ -391,15 +395,15 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
             columns: 3,
             items: [
               CleanKeyValue(
-                label: 'CF (Critical)',
+                label: 'CF',
                 value: '${report.cfCount} ($cfPct%)',
               ),
               CleanKeyValue(
-                label: 'MCF (Moderate Critical)',
+                label: 'MCF',
                 value: '${report.mcfCount} ($mcfPct%)',
               ),
               CleanKeyValue(
-                label: 'Aobs (Minor)',
+                label: 'Aobs',
                 value: '${report.aobsCount} ($aobsPct%)',
               ),
             ],
@@ -429,28 +433,15 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
           Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      site.siteName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: AppDesignTokens.primaryText(context),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${site.completed}/${site.planned} audits   |   Compliance ${site.avgCompliancePct}%   |   Open NCs ${site.openNcs}',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: AppDesignTokens.mutedText(context),
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  site.siteName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppDesignTokens.primaryText(context),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -458,6 +449,29 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
                 label: '$pct%',
                 tone: pct >= 80 ? CleanBadgeTone.approved : CleanBadgeTone.info,
                 compact: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          CleanKeyValueGrid(
+            columns: 2,
+            items: [
+              CleanKeyValue(
+                label: 'Audits',
+                value: '${site.completed}/${site.planned}',
+              ),
+              CleanKeyValue(
+                label: 'Open NCs',
+                value: '${site.openNcs}',
+              ),
+              CleanKeyValue(
+                label: 'Overall Score',
+                value: '${site.avgOverallScore}/15 (${site.avgCompliancePct}%)',
+              ),
+              CleanKeyValue(
+                label: 'Workman Score',
+                value:
+                    '${site.avgWorkmanScore}/15 (${site.avgWorkmanCompliancePct}%)',
               ),
             ],
           ),
@@ -491,38 +505,43 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
         children: [
           for (var i = 0; i < stats.length && i < 10; i++) ...[
             if (i > 0) const Divider(height: 18),
-            Row(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        stats[i].auditorName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppDesignTokens.primaryText(context),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Submitted ${stats[i].submitted}   |   Approved ${stats[i].approved}   |   Correction ${stats[i].corrections}',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: AppDesignTokens.mutedText(context),
-                        ),
-                      ),
-                    ],
+                Text(
+                  stats[i].auditorName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppDesignTokens.primaryText(context),
                   ),
                 ),
-                const SizedBox(width: 8),
-                CleanStatusPill(
-                  label: '${stats[i].avgScore}/15',
-                  tone: CleanBadgeTone.neutral,
-                  compact: true,
+                const SizedBox(height: 3),
+                Text(
+                  'Submitted ${stats[i].submitted}, Approved ${stats[i].approved}, Correction ${stats[i].corrections}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppDesignTokens.mutedText(context),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    CleanStatusPill(
+                      label: 'Overall ${stats[i].avgScore}/15',
+                      tone: CleanBadgeTone.approved,
+                      compact: true,
+                    ),
+                    CleanStatusPill(
+                      label: 'Workman ${stats[i].avgWorkmanScore}/15',
+                      tone: CleanBadgeTone.info,
+                      compact: true,
+                    ),
+                  ],
                 ),
               ],
             ),

@@ -1,7 +1,13 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:http/http.dart' as http;
+import 'package:lottie/lottie.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
@@ -47,9 +53,74 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  static const String _noInternetMessage =
+      'No internet or Wifi connect, Please enable first';
+  static const String _wrongUsernameMessage =
+      'User Name you have entered is wrong, Please check';
+  static const String _wrongPasswordMessage =
+      'Password you have entered is wrong, Use Valid';
+  static const String _wrongBothMessage =
+      'User Name and Password typed wrong';
+
   String _resolveEmail(String usernameOrEmail) {
     final trimmed = usernameOrEmail.trim();
     return trimmed.contains('@') ? trimmed : '$trimmed@renom.com';
+  }
+
+  Future<bool> _hasInternetConnection() async {
+    if (!kIsWeb) {
+      try {
+        final result = await InternetAddress.lookup('dns.google')
+            .timeout(const Duration(seconds: 3));
+        if (result.isNotEmpty && result.first.rawAddress.isNotEmpty) {
+          return true;
+        }
+      } catch (_) {}
+    }
+
+    try {
+      final response = await http
+          .get(
+            Uri.parse('https://dns.google/resolve?name=google.com'),
+            headers: const {'Accept': 'application/dns-json'},
+          )
+          .timeout(const Duration(seconds: 3));
+      return response.statusCode >= 200 && response.statusCode < 500;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _isNetworkError(Object error) {
+    if (error is SocketException ||
+        error is TimeoutException ||
+        error is http.ClientException) {
+      return true;
+    }
+    if (error is FirebaseAuthException &&
+        error.code == 'network-request-failed') {
+      return true;
+    }
+    final text = error.toString().toLowerCase();
+    return text.contains('network-request-failed') ||
+        text.contains('socketexception') ||
+        text.contains('failed host lookup') ||
+        text.contains('network is unreachable') ||
+        text.contains('connection refused') ||
+        text.contains('connection reset');
+  }
+
+  void _showErrorSnackBar(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: Colors.red[800],
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   Future<void> _login() async {
@@ -57,18 +128,28 @@ class _LoginScreenState extends State<LoginScreen> {
     final password = _passwordController.text;
 
     if (username.isEmpty || password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter username and password')),
-      );
+      _showErrorSnackBar('Please enter username and password');
       return;
     }
+
+    final sessionProvider = context.read<UserSessionProvider>();
 
     setState(() {
       _isLoading = true;
     });
 
-    final sessionProvider = context.read<UserSessionProvider>()
-      ..beginLoginAttempt();
+    final hasInternet = await _hasInternetConnection();
+    if (!hasInternet) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+        _showErrorSnackBar(_noInternetMessage);
+      }
+      return;
+    }
+
+    sessionProvider.beginLoginAttempt();
 
     try {
       final email = _resolveEmail(username);
@@ -107,17 +188,16 @@ class _LoginScreenState extends State<LoginScreen> {
         await FirebaseAuth.instance.signOut();
       } catch (_) {}
       await sessionProvider.clearSession();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(authzErr.message),
-            backgroundColor: Colors.red[800],
-          ),
-        );
-      }
+      _showErrorSnackBar(authzErr.message);
     } on FirebaseAuthException catch (firebaseErr) {
+      if (firebaseErr.code == 'network-request-failed') {
+        _showErrorSnackBar(_noInternetMessage);
+        return;
+      }
+
       // 2. Fallback to Renom Server Portal Authentication
       var renomSuccess = false;
+      Object? renomError;
       try {
         final user = await RenomAuthService.instance.login(
           username: username,
@@ -140,44 +220,45 @@ class _LoginScreenState extends State<LoginScreen> {
           await FirebaseAuth.instance.signOut();
         } catch (_) {}
         await sessionProvider.clearSession();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(authzErr.message),
-              backgroundColor: Colors.red[800],
-            ),
-          );
-        }
+        _showErrorSnackBar(authzErr.message);
         return;
-      } catch (_) {}
+      } catch (e) {
+        renomError = e;
+      }
 
       if (!renomSuccess && mounted) {
-        var msg = 'Incorrect username or password.';
-        if (firebaseErr.code == 'user-not-found') {
-          msg = 'User not found. Please check your username.';
-        } else if (firebaseErr.code == 'wrong-password' || firebaseErr.code == 'invalid-credential') {
-          msg = 'Incorrect password. Please try again.';
+        if (renomError != null && _isNetworkError(renomError)) {
+          final stillOnline = await _hasInternetConnection();
+          if (!stillOnline) {
+            _showErrorSnackBar(_noInternetMessage);
+            return;
+          }
+        }
+
+        var msg = _wrongBothMessage;
+        if (firebaseErr.code == 'user-not-found' ||
+            firebaseErr.code == 'invalid-email') {
+          msg = password.length < 6
+              ? _wrongBothMessage
+              : _wrongUsernameMessage;
+        } else if (firebaseErr.code == 'wrong-password') {
+          msg = _wrongPasswordMessage;
+        } else if (firebaseErr.code == 'invalid-credential') {
+          msg = _wrongBothMessage;
         } else if (firebaseErr.code == 'too-many-requests') {
           msg = 'Too many failed attempts. Please try again later.';
-        } else if (firebaseErr.message != null && firebaseErr.message!.isNotEmpty) {
+        } else if (firebaseErr.message != null &&
+            firebaseErr.message!.isNotEmpty) {
           msg = firebaseErr.message!;
         }
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(msg),
-            backgroundColor: Colors.red[800],
-          ),
-        );
+        _showErrorSnackBar(msg);
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-            backgroundColor: Colors.red[800],
-          ),
-        );
+      if (_isNetworkError(e)) {
+        _showErrorSnackBar(_noInternetMessage);
+      } else {
+        _showErrorSnackBar(e.toString().replaceAll('Exception: ', ''));
       }
     } finally {
       sessionProvider.endLoginAttempt();
@@ -612,7 +693,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                           style: ElevatedButton.styleFrom(
                                             backgroundColor: _primaryTeal,
                                             disabledBackgroundColor:
-                                                _primaryTeal.withValues(alpha: 0.7),
+                                                _primaryTeal.withValues(alpha: 0.85),
                                             foregroundColor: Colors.white,
                                             shape: RoundedRectangleBorder(
                                               borderRadius: BorderRadius.circular(10),
@@ -622,13 +703,20 @@ class _LoginScreenState extends State<LoginScreen> {
                                           child: AnimatedSwitcher(
                                             duration: const Duration(milliseconds: 200),
                                             child: _isLoading
-                                                ? const SizedBox(
-                                                    key: ValueKey('loading'),
-                                                    height: 22,
-                                                    width: 22,
-                                                    child: CircularProgressIndicator(
+                                                ? Container(
+                                                    key: const ValueKey('loading'),
+                                                    height: 32,
+                                                    width: 32,
+                                                    padding: const EdgeInsets.all(3),
+                                                    decoration: const BoxDecoration(
                                                       color: Colors.white,
-                                                      strokeWidth: 2.2,
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                    child: Lottie.asset(
+                                                      'assets/animations/loading.json',
+                                                      width: 26,
+                                                      height: 26,
+                                                      fit: BoxFit.contain,
                                                     ),
                                                   )
                                                 : const Text(

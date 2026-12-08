@@ -211,7 +211,6 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
   }
 
   Widget _buildHeroScoreCard(BuildContext context, OmsScoreSummary summary) {
-    final scoreRatio = (summary.avgOverallScore / 15.0).clamp(0.0, 1.0);
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -230,93 +229,54 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
         ],
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              SizedBox(
-                width: 82,
-                height: 82,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    SizedBox(
-                      width: 82,
-                      height: 82,
-                      child: CircularProgressIndicator(
-                        value: scoreRatio,
-                        strokeWidth: 8,
-                        backgroundColor: Colors.white.withValues(alpha: 0.22),
-                        valueColor:
-                            const AlwaysStoppedAnimation<Color>(Colors.white),
-                      ),
-                    ),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          summary.avgOverallScore.toStringAsFixed(1),
-                          style: const TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                            height: 1.0,
-                          ),
-                        ),
-                        const Text(
-                          '/ 15.0',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: Colors.white70,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+              const Text(
+                'Site Quality Summary',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
                 ),
               ),
-              const SizedBox(width: 18),
+              Text(
+                'NC Closed ${summary.closureRatePct.round()}%',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${summary.totalAudits} Approved Audits, ${summary.totalNcs} Total NCs',
+            style: const TextStyle(
+              fontSize: 12,
+              color: Colors.white70,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Overall Site Quality',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${summary.totalAudits} Approved Audits | ${summary.totalNcs} Total NCs',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Colors.white70,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        _buildHeroSubMetric(
-                          'Compliance',
-                          '${summary.avgOverallCompliance.round()}%',
-                        ),
-                        const SizedBox(width: 14),
-                        _buildHeroSubMetric(
-                          'Workmanship',
-                          summary.avgWorkmanScore.toStringAsFixed(1),
-                        ),
-                        const SizedBox(width: 14),
-                        _buildHeroSubMetric(
-                          'NC Closed',
-                          '${summary.closureRatePct.round()}%',
-                        ),
-                      ],
-                    ),
-                  ],
+                child: _buildHeroRingTile(
+                  label: 'Overall',
+                  score: summary.avgOverallScore,
+                  compliancePct: summary.avgOverallCompliance,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _buildHeroRingTile(
+                  label: 'Workman',
+                  score: summary.avgWorkmanScore,
+                  compliancePct: summary.avgWorkmanCompliance,
                 ),
               ),
             ],
@@ -326,23 +286,75 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
     );
   }
 
-  Widget _buildHeroSubMetric(String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w800,
-            color: Colors.white,
+  Widget _buildHeroRingTile({
+    required String label,
+    required double score,
+    required double compliancePct,
+  }) {
+    final ratio = (score / 15.0).clamp(0.0, 1.0);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 54,
+            height: 54,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  width: 54,
+                  height: 54,
+                  child: CircularProgressIndicator(
+                    value: ratio,
+                    strokeWidth: 6,
+                    backgroundColor: Colors.white.withValues(alpha: 0.22),
+                    valueColor:
+                        const AlwaysStoppedAnimation<Color>(Colors.white),
+                  ),
+                ),
+                Text(
+                  score.toStringAsFixed(1),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 10.5, color: Colors.white70),
-        ),
-      ],
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${compliancePct.round()}%',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white70,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -477,11 +489,11 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
     TurbineScoreEntry entry,
   ) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scoreColor = entry.overallScore >= 12.0
+    Color colorForScore(double s) => s >= 12.0
         ? const Color(0xFF10B981)
-        : (entry.overallScore >= 9.0
-            ? const Color(0xFFF59E0B)
-            : const Color(0xFFEF4444));
+        : (s >= 9.0 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444));
+    final overallColor = colorForScore(entry.overallScore);
+    final workmanColor = colorForScore(entry.workmanScore);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -493,64 +505,99 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
           color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
         ),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: scoreColor.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: scoreColor.withValues(alpha: 0.4)),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  entry.overallScore.toStringAsFixed(1),
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: scoreColor,
-                  ),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      entry.turbine,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '${entry.site}, ${entry.closedNcs}/${entry.totalNcs} NCs closed',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
-                Text(
-                  '${entry.overallCompliance.round()}%',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: scoreColor,
-                  ),
-                ),
+              ),
+              if (entry.openCf > 0)
+                _buildTinyBadge('CF ${entry.openCf}', const Color(0xFFD32F2F)),
+              if (entry.openMcf > 0) ...[
+                const SizedBox(width: 4),
+                _buildTinyBadge('MCF ${entry.openMcf}', const Color(0xFF1565C0)),
               ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildScoreBadge(
+                  label: 'Overall',
+                  score: entry.overallScore,
+                  compliancePct: entry.overallCompliance,
+                  color: overallColor,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildScoreBadge(
+                  label: 'Workman',
+                  score: entry.workmanScore,
+                  compliancePct: entry.workmanCompliance,
+                  color: workmanColor,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScoreBadge({
+    required String label,
+    required double score,
+    required double compliancePct,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: color,
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  entry.turbine,
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  '${entry.site} | ${entry.closedNcs}/${entry.totalNcs} NCs closed',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+          Text(
+            '${score.toStringAsFixed(1)}/15 (${compliancePct.round()}%)',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: color,
             ),
           ),
-          if (entry.openCf > 0)
-            _buildTinyBadge('CF ${entry.openCf}', const Color(0xFFD32F2F)),
-          if (entry.openMcf > 0) ...[
-            const SizedBox(width: 4),
-            _buildTinyBadge('MCF ${entry.openMcf}', const Color(0xFF1565C0)),
-          ],
         ],
       ),
     );
@@ -585,15 +632,11 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
           color: Theme.of(context).dividerColor.withValues(alpha: 0.2),
         ),
       ),
-      child: const Column(
-        children: [
-          Icon(Icons.analytics_outlined, size: 40, color: Color(0xFF00897B)),
-          SizedBox(height: 8),
-          Text(
-            'No Scored Audits Yet',
-            style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
-          ),
-        ],
+      child: const Center(
+        child: Text(
+          'No Scored Audits Yet',
+          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+        ),
       ),
     );
   }
