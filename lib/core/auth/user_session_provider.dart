@@ -104,8 +104,7 @@ class UserSession {
   bool get hasAllStateAccess =>
       role == AppUserRole.admin ||
       role == AppUserRole.superadmin ||
-      assignedState == null ||
-      assignedState!.trim().isEmpty;
+      UserSessionProvider.isNonTerritorialState(assignedState);
 
   /// Uppercase short role label for header badges.
   String get roleLabel {
@@ -132,6 +131,27 @@ class UserSession {
 /// Resolves and holds the active [UserSession] for role routing.
 class UserSessionProvider extends ChangeNotifier {
   static const String _workspacePrefKey = 'riqma_selected_workspace_mode';
+
+  static const Set<String> _nonTerritorialStateValues = <String>{
+    '',
+    'all',
+    'all states',
+    'admin',
+    'superadmin',
+    'manager',
+    'ho',
+    'head office',
+    'corporate',
+    'none',
+    'n/a',
+    '-',
+  };
+
+  /// Returns true when [raw] does not represent a real state filter (e.g. `Admin`, `All`, `HO`).
+  static bool isNonTerritorialState(String? raw) {
+    if (raw == null) return true;
+    return _nonTerritorialStateValues.contains(raw.trim().toLowerCase());
+  }
 
   UserSession? _session;
   bool _isLoading = false;
@@ -323,10 +343,8 @@ class UserSessionProvider extends ChangeNotifier {
         final fState = firestoreUserData?['assigned_state']?.toString().trim();
         final rState = renomUser?.assignedState.trim();
         final candidate = (fState != null && fState.isNotEmpty) ? fState : rState;
-        if (candidate != null &&
-            candidate.isNotEmpty &&
-            candidate.toLowerCase() != 'all') {
-          assignedState = candidate;
+        if (!isNonTerritorialState(candidate)) {
+          assignedState = candidate!.trim();
         }
       }
 
@@ -372,18 +390,10 @@ class UserSessionProvider extends ChangeNotifier {
         }
         effectiveMode = AppWorkspaceMode.auditor;
         await _saveWorkspaceMode(effectiveMode);
-      } else if (resolvedRole == AppUserRole.manager) {
-        effectiveMode = AppWorkspaceMode.management;
-        await _saveWorkspaceMode(effectiveMode);
       } else {
-        // Admin or SuperAdmin: respects Login screen selection or saved preference
-        if (requestedMode != null) {
-          effectiveMode = requestedMode;
-          await _saveWorkspaceMode(effectiveMode);
-        } else {
-          effectiveMode =
-              await getSavedWorkspaceMode() ?? AppWorkspaceMode.management;
-        }
+        // Manager, Admin, or SuperAdmin: defaults to Management workspace when no mode toggle is used
+        effectiveMode = requestedMode ?? AppWorkspaceMode.management;
+        await _saveWorkspaceMode(effectiveMode);
       }
 
       final resolved = UserSession(

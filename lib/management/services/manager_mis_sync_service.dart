@@ -27,7 +27,7 @@ class AuditScoreSummary {
   /// Number of Critical Findings (CF).
   final int cfCount;
 
-  /// Number of Major Critical Findings (MCF).
+  /// Number of Moderate Critical Findings (MCF).
   final int mcfCount;
 
   /// Number of Aobs findings.
@@ -102,6 +102,8 @@ class ManagerMisSyncService {
     }
     if (norm == 'mcf' ||
         norm == 'major' ||
+        norm == 'moderate critical' ||
+        norm == 'moderate critical finding' ||
         norm == 'major critical' ||
         norm == 'major critical finding') {
       return 'MCF';

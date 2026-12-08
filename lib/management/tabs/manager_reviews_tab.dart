@@ -4,6 +4,10 @@ import 'package:intl/intl.dart';
 import '../../core/auth/user_session_provider.dart';
 import '../../core/design/app_design_tokens.dart';
 import '../../core/design/clean_widgets.dart';
+import '../../oms/models/oms_nc_item.dart';
+import '../../oms/models/oms_user_profile.dart';
+import '../../oms/services/oms_nc_repository.dart';
+import '../../oms/tabs/oms_nc_queue_tab.dart';
 import '../screens/manager_audit_review_screen.dart';
 import '../services/manager_audit_service.dart';
 
@@ -40,11 +44,24 @@ class ManagerReviewsTab extends StatefulWidget {
 
 class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
   final TextEditingController _searchController = TextEditingController();
+  int _reviewMode = 0; // 0 = Audit Reviews, 1 = NC Approvals
   String _searchQuery = '';
   String? _selectedState;
   String? _selectedSite;
   String? _selectedModel;
   String? _selectedAuditor;
+
+  OmsUserProfile get _managerOmsProfile => OmsUserProfile(
+        uid: widget.session.actorId,
+        name: widget.session.name,
+        email: widget.session.email,
+        employeeId: widget.session.username,
+        role: OmsUserRole.manager,
+        roleDisplay: widget.session.roleLabel,
+        teamType: 'management',
+        assignedState: widget.session.assignedState ?? '',
+        assignedSites: widget.session.assignedSites,
+      );
 
   @override
   void dispose() {
@@ -52,8 +69,136 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
     super.dispose();
   }
 
+  Widget _buildModeSwitcher(int ncPendingCount) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final brand = AppDesignTokens.brandColor(context);
+
+    Widget buildTab(String label, int idx, {int? badgeCount}) {
+      final selected = _reviewMode == idx;
+      return Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _reviewMode = idx),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+            decoration: BoxDecoration(
+              color: selected ? brand : Colors.transparent,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: selected
+                          ? Colors.white
+                          : (isDark ? Colors.white70 : const Color(0xFF475569)),
+                    ),
+                  ),
+                ),
+                if (badgeCount != null && badgeCount > 0) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? Colors.white.withValues(alpha: 0.24)
+                          : const Color(0xFFD32F2F),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      badgeCount > 99 ? '99+' : '$badgeCount',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppDesignTokens.subtleSurface(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppDesignTokens.hairlineBorder(context)),
+      ),
+      child: Row(
+        children: [
+          buildTab('Audit Reviews', 0),
+          buildTab('NC Approvals', 1, badgeCount: ncPendingCount),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final profile = _managerOmsProfile;
+    return StreamBuilder<OmsNcFeedSnapshot>(
+      stream: OmsNcRepository.instance.watchNcFeed(profile),
+      builder: (context, ncSnap) {
+        final ncFeed = ncSnap.data;
+        final ncPendingCount = ncFeed == null
+            ? 0
+            : ncFeed.items
+                .where((item) => item.stage.canRoleAct(profile.role))
+                .length;
+
+        if (_reviewMode == 1) {
+          return Container(
+            color: AppDesignTokens.canvas(context),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                  child: _buildModeSwitcher(ncPendingCount),
+                ),
+                Expanded(
+                  child: ncSnap.hasError
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              'Error loading NC approvals: ${ncSnap.error}',
+                            ),
+                          ),
+                        )
+                      : ncFeed == null
+                          ? const Center(child: CircularProgressIndicator())
+                          : OmsNcQueueTab(
+                              userProfile: profile,
+                              feed: ncFeed,
+                            ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return _buildAuditReviewsBody(context, ncPendingCount);
+      },
+    );
+  }
+
+  Widget _buildAuditReviewsBody(BuildContext context, int ncPendingCount) {
     if (widget.isLoading && widget.audits.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -147,6 +292,8 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
             child: Column(
               children: [
+                _buildModeSwitcher(ncPendingCount),
+                const SizedBox(height: 10),
                 CleanSegmentedBar(
                   selectedIndex: widget.selectedSegment,
                   onChanged: widget.onSegmentChanged,

@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
+import '../../services/audit_nc_id_service.dart';
 import '../models/oms_nc_item.dart';
 import '../models/oms_user_profile.dart';
-import '../screens/oms_nc_workspace_screen.dart';
+import '../screens/oms_nc_main_categories_screen.dart';
 import '../services/oms_nc_repository.dart';
-import '../../services/audit_nc_id_service.dart';
-import '../widgets/oms_electric_card.dart';
 import 'oms_dashboard_tab.dart';
 
 /// Role-tailored NC Closure & Review queue supporting Turbine Cards and Flat List views.
@@ -33,9 +31,7 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
   int _selectedSegment = 0;
   String _selectedSeverity = 'All';
   bool _reworkOnly = false;
-  bool _overdueOnly = false;
   NcWorkflowStage? _stageFilter;
-  bool _turbineGroupedView = false;
 
   @override
   void initState() {
@@ -57,7 +53,6 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
     _selectedSegment = req.initialSegmentIndex;
     _stageFilter = req.stageFilter;
     _selectedSeverity = req.severityFilter ?? 'All';
-    _overdueOnly = req.overdueOnly;
     _reworkOnly = req.stageFilter?.isRework == true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.onFilterConsumed?.call();
@@ -73,7 +68,7 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
   List<String> get _segmentLabels {
     switch (widget.userProfile.role) {
       case OmsUserRole.siteEngineer:
-        return const ['Action Needed', 'In Review', 'Completed'];
+        return const ['Open NC', 'In Review', 'Completed'];
       case OmsUserRole.siteIncharge:
         return const ['My Review', 'Site Open', 'Forwarded'];
       case OmsUserRole.auditor:
@@ -107,169 +102,40 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
     }
   }
 
-  List<OmsNcItem> _filterItems(List<OmsNcItem> all) {
+  bool _matchesActiveFilters(OmsNcItem item) {
+    if (!_matchesSegment(item, _selectedSegment)) return false;
+    if (_stageFilter != null && item.stage != _stageFilter) return false;
+    if (_selectedSeverity != 'All' &&
+        item.severity.toUpperCase() != _selectedSeverity.toUpperCase()) {
+      return false;
+    }
+    if (_reworkOnly && !item.stage.isRework) return false;
     final query = _searchController.text.trim().toLowerCase();
-    return all.where((item) {
-      if (!_matchesSegment(item, _selectedSegment)) return false;
-      if (_stageFilter != null && item.stage != _stageFilter) return false;
-      if (_selectedSeverity != 'All' &&
-          item.severity.toUpperCase() != _selectedSeverity.toUpperCase()) {
-        return false;
-      }
-      if (_reworkOnly && !item.stage.isRework) return false;
-      if (_overdueOnly && !item.isOverdue) return false;
-      if (query.isNotEmpty) {
-        final haystack =
-            '${item.ncUniqueId} ${item.auditUniqueId} ${item.turbine} ${item.site} ${item.checkpoint} ${item.observation} ${item.subCategory} ${item.mainCategory}'
-                .toLowerCase();
-        if (!haystack.contains(query)) return false;
-      }
-      return true;
-    }).toList()
+    if (query.isNotEmpty) {
+      final haystack =
+          '${item.ncUniqueId} ${item.auditUniqueId} ${item.turbine} ${item.site} ${item.observation} ${item.ncCategory} ${item.subCategory} ${item.mainCategory}'
+              .toLowerCase();
+      if (!haystack.contains(query)) return false;
+    }
+    return true;
+  }
+
+  List<OmsNcItem> _filterItems(List<OmsNcItem> all) {
+    return all.where(_matchesActiveFilters).toList()
       ..sort((a, b) => AuditNcIdService.compareNcIdsGlobal(a.ncUniqueId, b.ncUniqueId));
   }
 
-  void _openWorkspace(List<OmsNcItem> list, int initialIndex, {String? title}) {
+  void _openMainCategories(String site, String turbine, List<OmsNcItem> list) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => OmsNcWorkspaceScreen(
-          items: list,
+        builder: (_) => OmsNcMainCategoriesScreen(
           userProfile: widget.userProfile,
-          initialIndex: initialIndex,
-          titleOverride: title,
+          site: site,
+          turbine: turbine,
+          initialItems: list,
+          itemPredicate: _matchesActiveFilters,
         ),
       ),
-    );
-  }
-
-  Future<void> _showAssignEngineerSheet(OmsNcItem item) async {
-    final engineers = await OmsNcRepository.instance.fetchSiteEngineers(
-      [item.site, ...widget.userProfile.assignedSites],
-    );
-    if (!mounted) return;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetCtx) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.engineering_outlined,
-                      color: Color(0xFF00897B),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Assign Site Engineer',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            '${item.turbine} | ${item.subCategory}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey.shade600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.pop(sheetCtx),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              if (engineers.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                    'No Site Engineers registered for this site yet.',
-                    textAlign: TextAlign.center,
-                  ),
-                )
-              else
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 340),
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: engineers.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (_, idx) {
-                      final eng = engineers[idx];
-                      final isAssigned = item.assignedEngineerId == eng.uid;
-                      return ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor:
-                              const Color(0xFF00897B).withValues(alpha: 0.14),
-                          child: Text(
-                            eng.name.isNotEmpty
-                                ? eng.name[0].toUpperCase()
-                                : 'E',
-                            style: const TextStyle(
-                              color: Color(0xFF00897B),
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        title: Text(
-                          eng.name,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          eng.assignedSite.isNotEmpty
-                              ? '${eng.employeeId} | ${eng.assignedSite}'
-                              : eng.email,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        trailing: isAssigned
-                            ? const Icon(
-                                Icons.check_circle,
-                                color: Color(0xFF00897B),
-                              )
-                            : const Icon(Icons.chevron_right),
-                        onTap: () async {
-                          Navigator.pop(sheetCtx);
-                          await OmsNcRepository.instance.assignNcToEngineer(
-                            item: item,
-                            actor: widget.userProfile,
-                            engineer: eng,
-                          );
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Assigned to ${eng.name}'),
-                                backgroundColor: const Color(0xFF00897B),
-                              ),
-                            );
-                          }
-                        },
-                      );
-                    },
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
     );
   }
 
@@ -294,17 +160,28 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  Expanded(
+                  SizedBox(
+                    width: 175,
                     child: TextField(
                       controller: _searchController,
                       onChanged: (_) => setState(() {}),
+                      style: const TextStyle(fontSize: 12.5),
                       decoration: InputDecoration(
-                        hintText: 'Search turbine, checkpoint, finding...',
-                        hintStyle: const TextStyle(fontSize: 13),
-                        prefixIcon: const Icon(Icons.search, size: 20),
+                        hintText: 'Search turbine, finding...',
+                        hintStyle: const TextStyle(fontSize: 12),
+                        prefixIcon: const Icon(Icons.search, size: 17),
+                        prefixIconConstraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 36,
+                        ),
                         suffixIcon: _searchController.text.isNotEmpty
                             ? IconButton(
-                                icon: const Icon(Icons.close, size: 18),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                icon: const Icon(Icons.close, size: 16),
                                 onPressed: () {
                                   _searchController.clear();
                                   setState(() {});
@@ -312,10 +189,14 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
                               )
                             : null,
                         isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
                         filled: true,
                         fillColor: Theme.of(context).cardColor,
                         border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(10),
                           borderSide: BorderSide(
                             color: Theme.of(context)
                                 .dividerColor
@@ -323,7 +204,7 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
                           ),
                         ),
                         enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(10),
                           borderSide: BorderSide(
                             color: Theme.of(context)
                                 .dividerColor
@@ -334,110 +215,71 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Tooltip(
-                    message: _turbineGroupedView
-                        ? 'Switch to NC List'
-                        : 'Group by Turbine',
-                    child: InkWell(
-                      onTap: () => setState(
-                        () => _turbineGroupedView = !_turbineGroupedView,
-                      ),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        padding: const EdgeInsets.all(11),
-                        decoration: BoxDecoration(
-                          color: _turbineGroupedView
-                              ? const Color(0xFF00897B)
-                              : Theme.of(context).cardColor,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: _turbineGroupedView
-                                ? const Color(0xFF00897B)
-                                : Theme.of(context)
-                                    .dividerColor
-                                    .withValues(alpha: 0.25),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          if (_stageFilter != null)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: InputChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(_stageFilter!.shortLabel),
+                                selected: true,
+                                onDeleted: () =>
+                                    setState(() => _stageFilter = null),
+                                selectedColor: const Color(0xFF00897B)
+                                    .withValues(alpha: 0.16),
+                              ),
+                            ),
+                          for (final sev in const ['All', 'CF', 'MCF', 'Aobs'])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: FilterChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(sev),
+                                selected: _selectedSeverity == sev,
+                                onSelected: (_) =>
+                                    setState(() => _selectedSeverity = sev),
+                                selectedColor: const Color(0xFF00897B)
+                                    .withValues(alpha: 0.16),
+                                labelStyle: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: _selectedSeverity == sev
+                                      ? const Color(0xFF00897B)
+                                      : Theme.of(context).colorScheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          FilterChip(
+                            visualDensity: VisualDensity.compact,
+                            label: const Text('Rework'),
+                            selected: _reworkOnly,
+                            onSelected: (v) => setState(() => _reworkOnly = v),
+                            selectedColor:
+                                const Color(0xFFD97706).withValues(alpha: 0.16),
+                            labelStyle: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                        ),
-                        child: Icon(
-                          _turbineGroupedView
-                              ? Icons.view_agenda_outlined
-                              : Icons.grid_view_rounded,
-                          size: 20,
-                          color: _turbineGroupedView
-                              ? Colors.white
-                              : const Color(0xFF00897B),
-                        ),
+                        ],
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    if (_stageFilter != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: InputChip(
-                          label: Text(_stageFilter!.shortLabel),
-                          selected: true,
-                          onDeleted: () => setState(() => _stageFilter = null),
-                          selectedColor:
-                              const Color(0xFF00897B).withValues(alpha: 0.16),
-                        ),
-                      ),
-                    for (final sev in const ['All', 'CF', 'MCF', 'Aobs'])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: FilterChip(
-                          label: Text(sev),
-                          selected: _selectedSeverity == sev,
-                          onSelected: (_) =>
-                              setState(() => _selectedSeverity = sev),
-                          selectedColor:
-                              const Color(0xFF00897B).withValues(alpha: 0.16),
-                          labelStyle: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: _selectedSeverity == sev
-                                ? const Color(0xFF00897B)
-                                : Theme.of(context).colorScheme.onSurface,
-                          ),
-                        ),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: FilterChip(
-                        label: const Text('Rework'),
-                        selected: _reworkOnly,
-                        onSelected: (v) => setState(() => _reworkOnly = v),
-                        selectedColor:
-                            const Color(0xFFD97706).withValues(alpha: 0.16),
-                      ),
-                    ),
-                    FilterChip(
-                      label: const Text('Overdue'),
-                      selected: _overdueOnly,
-                      onSelected: (v) => setState(() => _overdueOnly = v),
-                      selectedColor:
-                          const Color(0xFFEF4444).withValues(alpha: 0.16),
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
         ),
 
-        // List / Grouped Cards
+        // Always render Turbine Cards
         Expanded(
           child: filtered.isEmpty
               ? _buildEmptyState(context)
-              : _turbineGroupedView
-                  ? _buildTurbineGroupedList(filtered)
-                  : _buildFlatNcList(filtered),
+              : _buildTurbineGroupedList(filtered),
         ),
       ],
     );
@@ -516,203 +358,6 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
     );
   }
 
-  Widget _buildFlatNcList(List<OmsNcItem> items) {
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-      itemCount: items.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        final item = items[index];
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        final accent = _accentColorFor(item);
-        final auditDateStr = item.auditDate != null
-            ? DateFormat('dd MMM yy').format(item.auditDate!)
-            : '';
-
-        return InkWell(
-          onTap: () => _openWorkspace(items, index),
-          borderRadius: BorderRadius.circular(16),
-          child: Container(
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: item.stage.isRework
-                    ? const Color(0xFFD97706).withValues(alpha: 0.65)
-                    : (isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
-                width: item.stage.isRework ? 1.5 : 1.0,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.04),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Stack(
-              children: [
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 4.5,
-                  child: Container(color: accent),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          OmsSeverityBadge(severity: item.severity),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              '${item.turbine} | ${item.site}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          OmsStageBadge(stage: item.stage),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if (item.ncUniqueId.isNotEmpty) ...[
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF00897B).withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: const Color(0xFF00897B).withValues(alpha: 0.35),
-                            ),
-                          ),
-                          child: Text(
-                            item.ncUniqueId,
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF00695C),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                      ],
-                      Text(
-                        item.checkpoint,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          height: 1.25,
-                        ),
-                      ),
-                      if (item.observation.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          item.observation,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.folder_outlined,
-                            size: 13,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              auditDateStr.isNotEmpty
-                                  ? '${item.subCategory} | $auditDateStr'
-                                  : item.subCategory,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                          if (widget.userProfile.isSiteIncharge &&
-                              item.stage.canEngineerAct)
-                            InkWell(
-                              onTap: () => _showAssignEngineerSheet(item),
-                              borderRadius: BorderRadius.circular(8),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF00897B)
-                                      .withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  item.assignedEngineerName.isNotEmpty
-                                      ? item.assignedEngineerName
-                                      : 'Assign',
-                                  style: const TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF00897B),
-                                  ),
-                                ),
-                              ),
-                            )
-                          else
-                            Text(
-                              item.stage.isClosed
-                                  ? 'Closed'
-                                  : '${item.daysOpen}d open',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: item.isOverdue
-                                    ? const Color(0xFFD32F2F)
-                                    : Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Widget _buildTurbineGroupedList(List<OmsNcItem> items) {
     final groups = <String, List<OmsNcItem>>{};
     for (final item in items) {
@@ -739,11 +384,7 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
                 : const Color(0xFFF59E0B));
 
         return InkWell(
-          onTap: () => _openWorkspace(
-            list,
-            0,
-            title: '${first.site} | ${first.turbine}',
-          ),
+          onTap: () => _openMainCategories(first.site, first.turbine, list),
           borderRadius: BorderRadius.circular(16),
           child: Container(
             decoration: BoxDecoration(
@@ -904,13 +545,5 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
         ),
       ),
     );
-  }
-
-  Color _accentColorFor(OmsNcItem item) {
-    if (item.stage.isClosed) return const Color(0xFF10B981);
-    if (item.stage.isRework) return const Color(0xFFD97706);
-    if (item.severity == 'CF') return const Color(0xFFEF4444);
-    if (item.severity == 'MCF') return const Color(0xFF1565C0);
-    return const Color(0xFF00897B);
   }
 }

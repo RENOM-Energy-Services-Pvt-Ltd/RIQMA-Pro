@@ -98,54 +98,36 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
           // Closure Velocity Row
           Row(
             children: [
-              Expanded(
-                child: _buildVelocityCard(
-                  context: context,
-                  title: 'On-Time (<=15d)',
-                  value: '${summary.onTimeClosurePct.round()}%',
-                  icon: Icons.timer_outlined,
-                  color: const Color(0xFF10B981),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildVelocityCard(
-                  context: context,
-                  title: 'Avg Days Close',
-                  value: '${summary.avgDaysToClose.toStringAsFixed(1)}d',
-                  icon: Icons.speed_rounded,
-                  color: const Color(0xFF0284C7),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildVelocityCard(
-                  context: context,
-                  title: 'First-Time Pass',
-                  value: '${summary.firstTimeApprovalPct.round()}%',
-                  icon: Icons.verified_outlined,
-                  color: const Color(0xFF6366F1),
-                ),
-              ),
+          Expanded(
+            child: _buildVelocityCard(
+              context: context,
+              title: 'On-Time (<=15d)',
+              value: '${summary.onTimeClosurePct.round()}%',
+              color: const Color(0xFF10B981),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _buildVelocityCard(
+              context: context,
+              title: 'Avg Days Close',
+              value: '${summary.avgDaysToClose.toStringAsFixed(1)}d',
+              color: const Color(0xFF0284C7),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _buildVelocityCard(
+              context: context,
+              title: 'First-Time Pass',
+              value: '${summary.firstTimeApprovalPct.round()}%',
+              color: const Color(0xFF6366F1),
+            ),
+          ),
             ],
           ),
 
           const SizedBox(height: 22),
-
-          // Category NC Closure Breakdown
-          if (summary.categoryBreakdowns.isNotEmpty) ...[
-            const Text(
-              'Subsystem NC Compliance',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.2,
-              ),
-            ),
-            const SizedBox(height: 10),
-            _buildCategoryBreakdownCard(context, summary.categoryBreakdowns),
-            const SizedBox(height: 22),
-          ],
 
           // Engineer / Team Leaderboard (for Site Incharge & Manager)
           if ((widget.userProfile.isSiteIncharge ||
@@ -368,7 +350,6 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
     required BuildContext context,
     required String title,
     required String value,
-    required IconData icon,
     required Color color,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -384,20 +365,15 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(icon, size: 16, color: color),
-          ),
-          const SizedBox(height: 8),
           Text(
             value,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 4),
           Text(
             title,
             maxLines: 1,
@@ -409,73 +385,6 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildCategoryBreakdownCard(
-    BuildContext context,
-    List<CategoryNcBreakdown> items,
-  ) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
-        ),
-      ),
-      child: Column(
-        children: items.take(8).map((cat) {
-          final pct = cat.closureRate.clamp(0.0, 1.0);
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        cat.category,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${cat.closedNcs}/${cat.totalNcs} closed',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: pct,
-                    backgroundColor:
-                        const Color(0xFF00897B).withValues(alpha: 0.14),
-                    valueColor: const AlwaysStoppedAnimation<Color>(
-                      Color(0xFF00897B),
-                    ),
-                    minHeight: 6,
-                  ),
-                ),
-              ],
-            ),
-          );
-        }).toList(),
       ),
     );
   }

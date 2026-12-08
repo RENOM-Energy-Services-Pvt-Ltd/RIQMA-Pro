@@ -98,6 +98,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final session = context.watch<UserSessionProvider>().session;
     final isManagement =
         session != null && session.workspaceMode == AppWorkspaceMode.management;
+    final isAuditor = session == null ||
+        (!isManagement &&
+            !session.isOmsRole &&
+            session.role == AppUserRole.auditor);
 
     return Scaffold(
       appBar: AppBar(
@@ -141,49 +145,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const Divider(),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text('Audit Workflow', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
-          ),
-          SwitchListTile(
-            title: const Text('Restrict Navigation'),
-            subtitle: const Text('Require full details for "Not OK" tasks before moving next'),
-            value: appSettings.restrictNavWithoutDetails,
-            onChanged: (value) {
-              appSettings.setRestrictNavWithoutDetails(value);
-            },
-            secondary: const Icon(Icons.block_flipped),
-          ),
-          SwitchListTile(
-            title: const Text('Mandatory Observation'),
-            subtitle: const Text('Make observation text required in task screen'),
-            value: appSettings.mandatoryObservationText,
-            onChanged: (value) {
-              appSettings.setMandatoryObservationText(value);
-            },
-            secondary: const Icon(Icons.edit_note),
-          ),
-          SwitchListTile(
-            title: const Text('Allow Gallery Photo Import'),
-            subtitle: const Text('Allow importing photos from gallery in task screen'),
-            value: appSettings.allowGalleryImport,
-            onChanged: (value) {
-              appSettings.setAllowGalleryImport(value);
-            },
-            secondary: const Icon(Icons.photo_library_outlined),
-          ),
-          const Divider(),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text('Data Management', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
-          ),
-          ListTile(
-            leading: const Icon(Icons.delete_forever, color: Colors.red),
-            title: const Text('Clear Incomplete Data', style: TextStyle(color: Colors.red)),
-            subtitle: const Text('Delete pending/incomplete audit drafts from local storage'),
-            onTap: _showClearDataDialog,
-          ),
-          const Divider(),
+          if (isAuditor) ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text('Audit Workflow', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
+            ),
+            SwitchListTile(
+              title: const Text('Restrict Navigation'),
+              subtitle: const Text('Require full details for "Not OK" tasks before moving next'),
+              value: appSettings.restrictNavWithoutDetails,
+              onChanged: (value) {
+                appSettings.setRestrictNavWithoutDetails(value);
+              },
+              secondary: const Icon(Icons.block_flipped),
+            ),
+            SwitchListTile(
+              title: const Text('Mandatory Observation'),
+              subtitle: const Text('Make observation text required in task screen'),
+              value: appSettings.mandatoryObservationText,
+              onChanged: (value) {
+                appSettings.setMandatoryObservationText(value);
+              },
+              secondary: const Icon(Icons.edit_note),
+            ),
+            SwitchListTile(
+              title: const Text('Allow Gallery Photo Import'),
+              subtitle: const Text('Allow importing photos from gallery in task screen'),
+              value: appSettings.allowGalleryImport,
+              onChanged: (value) {
+                appSettings.setAllowGalleryImport(value);
+              },
+              secondary: const Icon(Icons.photo_library_outlined),
+            ),
+            const Divider(),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text('Data Management', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_forever, color: Colors.red),
+              title: const Text('Clear Incomplete Data', style: TextStyle(color: Colors.red)),
+              subtitle: const Text('Delete pending/incomplete audit drafts from local storage'),
+              onTap: _showClearDataDialog,
+            ),
+            const Divider(),
+          ],
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text('About', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
@@ -221,9 +227,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   ) {
     final canManageRules = session.role == AppUserRole.admin ||
         session.role == AppUserRole.superadmin;
-    final territory = session.hasAllStateAccess
-        ? 'All States'
-        : session.assignedState!;
 
     return Container(
       color: AppDesignTokens.canvas(context),
@@ -242,30 +245,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        session.name,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppDesignTokens.primaryText(context),
-                        ),
-                      ),
-                    ),
-                    CleanStatusPill(
-                      label: session.roleLabel,
-                      tone: CleanBadgeTone.info,
-                      compact: true,
-                    ),
-                  ],
+                Text(
+                  session.name,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppDesignTokens.primaryText(context),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 CleanKeyValueGrid(
-                  columns: 2,
+                  columns: 1,
                   items: [
-                    CleanKeyValue(label: 'Territory', value: territory),
                     CleanKeyValue(
                       label: 'Account',
                       value: session.email.isNotEmpty

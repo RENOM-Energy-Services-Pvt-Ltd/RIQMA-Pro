@@ -1,3 +1,4 @@
+import '../../management/services/manager_mis_sync_service.dart';
 import '../../utils/canonical_schema.dart';
 import 'oms_nc_item.dart';
 
@@ -119,6 +120,7 @@ class OmsScoreSummary {
   factory OmsScoreSummary.compute({
     required List<Map<String, dynamic>> auditDocs,
     required List<OmsNcItem> ncItems,
+    Map<String, bool> workmanPenaltyByNcCategory = const <String, bool>{},
   }) {
     var overallScoreSum = 0.0;
     var overallScoreCount = 0;
@@ -132,18 +134,44 @@ class OmsScoreSummary {
     final turbineAuditMap = <String, _TurbineAuditAccumulator>{};
 
     for (final doc in auditDocs) {
-      final turbine = CanonicalSchema.firstNonEmpty([
+      final rawTurbine = CanonicalSchema.firstNonEmpty([
+        doc['turbine_name'],
         doc['turbine'],
         doc['turbine_id'],
+        doc['turbineId'],
       ]);
+      final turbine = CanonicalSchema.resolveTurbineLabel(rawTurbine);
       final site = CanonicalSchema.firstNonEmpty([
-        doc['site'],
         doc['site_name'],
+        doc['site'],
       ]);
-      final oScore = _readDouble(doc['overall_score']);
-      final wScore = _readDouble(doc['workman_score']);
-      final oComp = _readDouble(doc['overall_compliance']);
-      final wComp = _readDouble(doc['workman_compliance']);
+
+      var oScore = _readDouble(doc['overall_score']);
+      var wScore = _readDouble(doc['workman_score']);
+      var oComp = _readDouble(
+        doc['overall_compliance'] ?? doc['overall_compliance_pct'],
+      );
+      var wComp = _readDouble(
+        doc['workman_compliance'] ?? doc['workman_compliance_pct'],
+      );
+
+      // Compute dynamically from `audit_data` whenever cached top-level score fields are missing
+      if (oScore <= 0 || oComp <= 0 || wScore <= 0) {
+        final rawAuditData = doc['audit_data'];
+        final auditDataMap = rawAuditData is Map
+            ? Map<String, dynamic>.from(rawAuditData)
+            : <String, dynamic>{};
+        if (auditDataMap.isNotEmpty) {
+          final computed = ManagerMisSyncService.computeScoreSummary(
+            auditData: auditDataMap,
+            workmanPenaltyByNcCategory: workmanPenaltyByNcCategory,
+          );
+          if (oScore <= 0) oScore = computed.overallScore;
+          if (wScore <= 0) wScore = computed.workmanScore;
+          if (oComp <= 0) oComp = computed.overallCompliance;
+          if (wComp <= 0) wComp = computed.workmanCompliance;
+        }
+      }
 
       if (oScore > 0) {
         overallScoreSum += oScore;
@@ -153,11 +181,11 @@ class OmsScoreSummary {
         workmanScoreSum += wScore;
         workmanScoreCount++;
       }
-      if (oComp > 0) {
+      if (oComp > 0 || oScore > 0) {
         overallCompSum += oComp;
         overallCompCount++;
       }
-      if (wComp > 0) {
+      if (wComp > 0 || wScore > 0) {
         workmanCompSum += wComp;
         workmanCompCount++;
       }
@@ -175,7 +203,7 @@ class OmsScoreSummary {
           acc.workmanScoreSum += wScore;
           acc.workmanScoreCount++;
         }
-        if (oComp > 0) {
+        if (oComp > 0 || oScore > 0) {
           acc.overallCompSum += oComp;
           acc.overallCompCount++;
         }

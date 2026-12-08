@@ -7,12 +7,27 @@ import '../models/oms_nc_item.dart';
 class OmsCycleStepper extends StatelessWidget {
   final NcWorkflowStage stage;
   final List<NcWorkflowHistoryEntry> history;
+  final bool showHistoryButton;
 
   const OmsCycleStepper({
     required this.stage,
     required this.history,
+    this.showHistoryButton = true,
     super.key,
   });
+
+  /// Opens the Closure Cycle Progress & Timeline modal bottom sheet from anywhere.
+  static void showHistorySheet(
+    BuildContext context, {
+    required NcWorkflowStage stage,
+    required List<NcWorkflowHistoryEntry> history,
+  }) {
+    OmsCycleStepper(
+      stage: stage,
+      history: history,
+      showHistoryButton: false,
+    )._showHistorySheet(context);
+  }
 
   static const List<String> _labels = [
     'Engineer',
@@ -64,7 +79,7 @@ class OmsCycleStepper extends StatelessWidget {
             ],
           ],
         ),
-        if (history.isNotEmpty) ...[
+        if (showHistoryButton && history.isNotEmpty) ...[
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerRight,
@@ -193,7 +208,7 @@ class OmsCycleStepper extends StatelessWidget {
       builder: (sheetContext) {
         return DraggableScrollableSheet(
           expand: false,
-          initialChildSize: 0.55,
+          initialChildSize: 0.58,
           maxChildSize: 0.85,
           minChildSize: 0.35,
           builder: (_, scrollController) {
@@ -224,14 +239,36 @@ class OmsCycleStepper extends StatelessWidget {
                     ],
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                  child: OmsCycleStepper(
+                    stage: stage,
+                    history: const [],
+                    showHistoryButton: false,
+                  ),
+                ),
                 const Divider(height: 1),
                 Expanded(
-                  child: ListView.separated(
-                    controller: scrollController,
-                    padding: const EdgeInsets.all(16),
-                    itemCount: reversed.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (_, index) {
+                  child: reversed.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              'No closure actions recorded yet.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          controller: scrollController,
+                          padding: const EdgeInsets.all(16),
+                          itemCount: reversed.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 12),
+                          itemBuilder: (_, index) {
                       final entry = reversed[index];
                       final isReturn = entry.action == 'RETURNED';
                       final accent = isReturn

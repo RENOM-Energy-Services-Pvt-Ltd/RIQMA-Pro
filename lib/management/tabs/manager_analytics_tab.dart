@@ -395,7 +395,7 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
                 value: '${report.cfCount} ($cfPct%)',
               ),
               CleanKeyValue(
-                label: 'MCF (Major)',
+                label: 'MCF (Moderate Critical)',
                 value: '${report.mcfCount} ($mcfPct%)',
               ),
               CleanKeyValue(

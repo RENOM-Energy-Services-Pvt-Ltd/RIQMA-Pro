@@ -7,6 +7,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../management/services/manager_mis_sync_service.dart';
 import '../../services/activity_log_service.dart';
 import '../../services/audit_nc_id_service.dart';
 import '../../services/storage_cleanup_service.dart';
@@ -21,18 +22,20 @@ import 'oms_closure_draft_manager.dart';
 class OmsNcFeedSnapshot {
   final List<OmsNcItem> items;
   final List<Map<String, dynamic>> approvedAuditDocs;
+  final Map<String, bool> workmanPenaltyMap;
 
   const OmsNcFeedSnapshot({
     required this.items,
     required this.approvedAuditDocs,
+    this.workmanPenaltyMap = const <String, bool>{},
   });
 
   OmsScoreSummary computeScore({String? siteFilter, bool currentFyOnly = false}) {
     final filteredAudits = approvedAuditDocs.where((doc) {
       if (siteFilter != null && siteFilter.isNotEmpty) {
         final s = CanonicalSchema.firstNonEmpty([
-          doc['site'],
           doc['site_name'],
+          doc['site'],
         ]).toLowerCase();
         if (s != siteFilter.trim().toLowerCase()) return false;
       }
@@ -55,6 +58,7 @@ class OmsNcFeedSnapshot {
     return OmsScoreSummary.compute(
       auditDocs: filteredAudits,
       ncItems: filteredItems,
+      workmanPenaltyByNcCategory: workmanPenaltyMap,
     );
   }
 
@@ -69,6 +73,8 @@ class OmsNcFeedSnapshot {
   static bool isAuditInCurrentFy(Map<String, dynamic> doc) {
     final d = CanonicalSchema.parseDate(
       doc['timestamp'] ??
+          doc['audit_date'] ??
+          doc['actual_date_of_maintenance'] ??
           doc['actual_date_maintenance'] ??
           doc['completed_at'] ??
           doc['created_at'],
@@ -101,6 +107,17 @@ class OmsNcRepository {
   static final OmsNcRepository instance = OmsNcRepository._();
 
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  Map<String, bool>? _cachedWorkmanPenaltyMap;
+
+  Future<Map<String, bool>> _getWorkmanPenaltyMap() async {
+    if (_cachedWorkmanPenaltyMap != null &&
+        _cachedWorkmanPenaltyMap!.isNotEmpty) {
+      return _cachedWorkmanPenaltyMap!;
+    }
+    _cachedWorkmanPenaltyMap =
+        await ManagerMisSyncService.instance.loadWorkmanPenaltyMap();
+    return _cachedWorkmanPenaltyMap!;
+  }
 
   static const List<String> _defaultRootCauses = [
     'Workmanship',
@@ -121,7 +138,9 @@ class OmsNcRepository {
 
   /// Real-time feed of NC items and approved audits scoped to [profile].
   Stream<OmsNcFeedSnapshot> watchNcFeed(OmsUserProfile profile) {
-    return _firestore.collection('audit_submissions').snapshots().map((snap) {
+    return _firestore.collection('audit_submissions').snapshots().asyncMap((snap) async {
+      await CanonicalSchema.preloadTurbineNames();
+      final workmanMap = await _getWorkmanPenaltyMap();
       final approvedDocs = <Map<String, dynamic>>[];
       final items = <OmsNcItem>[];
 
@@ -170,6 +189,7 @@ class OmsNcRepository {
       return OmsNcFeedSnapshot(
         items: items,
         approvedAuditDocs: approvedDocs,
+        workmanPenaltyMap: workmanMap,
       );
     });
   }
@@ -443,9 +463,9 @@ class OmsNcRepository {
     required OmsNcItem item,
     required OmsUserProfile actor,
     required String closureRemark,
-    required String rootCause,
     required List<String> localPhotoPaths,
-    required bool isMaterialRelated,
+    String rootCause = '',
+    bool isMaterialRelated = false,
     String piStatus = '',
     String piNumber = '',
   }) async {
@@ -486,8 +506,9 @@ class OmsNcRepository {
           NcWorkflowStage.pendingSiteIncharge.key,
       FieldPath(['audit_data', item.taskKey, CanonicalSchema.closureRemark]):
           closureRemark.trim(),
-      FieldPath(['audit_data', item.taskKey, CanonicalSchema.rootCause]):
-          rootCause.trim(),
+      if (rootCause.trim().isNotEmpty)
+        FieldPath(['audit_data', item.taskKey, CanonicalSchema.rootCause]):
+            rootCause.trim(),
       FieldPath(['audit_data', item.taskKey, CanonicalSchema.closurePhotos]):
           uploadedUrls,
       FieldPath(['audit_data', item.taskKey, 'closure_photo']): uploadedUrls.first,

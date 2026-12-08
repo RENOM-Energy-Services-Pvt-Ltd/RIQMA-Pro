@@ -236,6 +236,7 @@ class OmsNcItem {
   final String checkpointHtml;
   final String mainCategory;
   final String subCategory;
+  final String ncCategory;
   final String referenceName;
   final String severity; // 'CF', 'MCF', 'Aobs'
   final String observation;
@@ -272,10 +273,6 @@ class OmsNcItem {
   const OmsNcItem({
     required this.auditId,
     required this.taskKey,
-    this.auditUniqueId = '',
-    this.ncUniqueId = '',
-    this.ncSortKey = '',
-    this.storageBasePath = '',
     required this.state,
     required this.site,
     required this.turbine,
@@ -324,6 +321,11 @@ class OmsNcItem {
     required this.returnedAt,
     required this.closureDate,
     required this.workflowHistory,
+    this.auditUniqueId = '',
+    this.ncUniqueId = '',
+    this.ncSortKey = '',
+    this.storageBasePath = '',
+    this.ncCategory = '',
   });
 
   String get compositeId => '${auditId}_$taskKey';
@@ -461,6 +463,7 @@ class OmsNcItem {
       checkpointHtml: checkpointHtml,
       mainCategory: mainCategory,
       subCategory: subCategory.isEmpty ? mainCategory : subCategory,
+      ncCategory: CanonicalSchema.readNcCategory(taskMap),
       referenceName: CanonicalSchema.firstNonEmpty([
         taskMap[CanonicalSchema.referenceName],
       ]),

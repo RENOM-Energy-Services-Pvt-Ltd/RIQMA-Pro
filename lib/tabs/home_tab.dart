@@ -200,9 +200,6 @@ class HomeTab extends StatelessWidget {
                           value: '$completionRate%',
                           icon: Icons.pie_chart_outline_rounded,
                           iconColor: const Color(0xFF6366F1),
-                          progress: totalPlanned > 0
-                              ? (actual / totalPlanned).clamp(0.0, 1.0)
-                              : 0.0,
                         ),
                       ];
 
@@ -602,7 +599,6 @@ class HomeTab extends StatelessWidget {
     required String value,
     required IconData icon,
     required Color iconColor,
-    double? progress,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
@@ -626,34 +622,13 @@ class HomeTab extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: iconColor.withValues(alpha: 0.14),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(icon, color: iconColor, size: 18),
-                ),
-                if (progress != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: iconColor.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      'YTD',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: iconColor,
-                      ),
-                    ),
-                  ),
-              ],
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: iconColor.withValues(alpha: 0.14),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: iconColor, size: 18),
             ),
             const SizedBox(height: 12),
             Text(
@@ -675,18 +650,6 @@ class HomeTab extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            if (progress != null) ...[
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  backgroundColor: iconColor.withValues(alpha: 0.15),
-                  valueColor: AlwaysStoppedAnimation<Color>(iconColor),
-                  minHeight: 5,
-                ),
-              ),
-            ],
           ],
         ),
       ),

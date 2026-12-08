@@ -85,16 +85,23 @@ class PlanItem {
         : '';
 
     final rawCount = data['number_of_turbines'];
-    final turbineCount = rawCount is int
-        ? rawCount
-        : (int.tryParse(rawCount?.toString() ?? '') ?? 1);
+    final rawTurbines = data['turbines'];
+    final turbineCount = rawCount is num
+        ? rawCount.toInt()
+        : (int.tryParse(rawCount?.toString() ?? '') ??
+            ((rawTurbines is List && rawTurbines.isNotEmpty)
+                ? rawTurbines.length
+                : 1));
 
     final linked = data['linked_audit_id']?.toString().trim();
 
     return PlanItem(
       id: id,
       raw: data,
-      state: CanonicalSchema.firstNonEmpty([data['state'], data['state_name']]),
+      state: CanonicalSchema.firstNonEmpty([
+        data['state_name'],
+        data['state'],
+      ]),
       siteName: CanonicalSchema.firstNonEmpty([
         data['site_name'],
         data['site'],
@@ -103,6 +110,7 @@ class PlanItem {
       turbineModel: CanonicalSchema.firstNonEmpty([
         data['turbine_model'],
         data['model_name'],
+        data['model'],
         'Unknown Model',
       ]),
       numberOfTurbines: turbineCount,
@@ -112,7 +120,12 @@ class PlanItem {
         data['auditor_name'],
         'Unassigned',
       ]),
-      plannedDate: CanonicalSchema.parseDate(data['planned_date']),
+      plannedDate: CanonicalSchema.parseDate(
+        data['planned_date'] ??
+            data['plan_date'] ??
+            data['date'] ??
+            data['created_at'],
+      ),
       rawStatus: (data['status'] ?? 'pending_approval').toString().trim(),
       bucket: ManagerPlanningService.classifyPlanStatus(data),
       rejectionReason: (data['rejection_reason'] ?? '').toString().trim(),
@@ -143,10 +156,9 @@ class ManagerPlanningService {
 
   /// Streams all plans in `planning_data`, filtered by optional [assignedState].
   Stream<List<PlanItem>> watchPlans({String? assignedState}) {
-    final targetState = assignedState?.trim().toLowerCase();
-    final hasStateFilter = targetState != null &&
-        targetState.isNotEmpty &&
-        targetState != 'all';
+    final hasStateFilter =
+        !UserSessionProvider.isNonTerritorialState(assignedState);
+    final targetState = assignedState?.trim().toLowerCase() ?? '';
 
     return FirebaseFirestore.instance
         .collection('planning_data')
@@ -157,7 +169,7 @@ class ManagerPlanningService {
         final data = doc.data();
         if (hasStateFilter) {
           final docState =
-              CanonicalSchema.firstNonEmpty([data['state'], data['state_name']])
+              CanonicalSchema.firstNonEmpty([data['state_name'], data['state']])
                   .toLowerCase();
           if (docState.isNotEmpty && docState != targetState) {
             continue;

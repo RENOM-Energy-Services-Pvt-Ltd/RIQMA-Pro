@@ -66,10 +66,6 @@ class ManagerHomeTab extends StatelessWidget {
     final pendingPlansCount =
         plans.where((p) => p.bucket == PlanStatusBucket.pending).length;
 
-    final territoryLabel = session.hasAllStateAccess
-        ? 'All States'
-        : session.assignedState!;
-
     return Container(
       color: AppDesignTokens.canvas(context),
       child: ListView(
@@ -79,28 +75,14 @@ class ManagerHomeTab extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Executive Overview',
-                      style: TextStyle(
-                        fontSize: 21,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.4,
-                        color: AppDesignTokens.primaryText(context),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Territory: $territoryLabel',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppDesignTokens.mutedText(context),
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  'Admin',
+                  style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
+                    color: AppDesignTokens.primaryText(context),
+                  ),
                 ),
               ),
               CleanStatusPill(
@@ -118,7 +100,6 @@ class ManagerHomeTab extends StatelessWidget {
                 child: CleanMetricCard(
                   label: 'Pending Reviews',
                   value: '${pendingAudits.length}',
-                  subtext: 'Open review queue',
                   accentColor: pendingAudits.isNotEmpty
                       ? AppDesignTokens.badgeColors(
                           context,
@@ -133,7 +114,6 @@ class ManagerHomeTab extends StatelessWidget {
                 child: CleanMetricCard(
                   label: 'Pending Plans',
                   value: '$pendingPlansCount',
-                  subtext: 'Open plan queue',
                   accentColor: pendingPlansCount > 0
                       ? AppDesignTokens.badgeColors(
                           context,
@@ -174,9 +154,6 @@ class ManagerHomeTab extends StatelessWidget {
                 child: CleanMetricCard(
                   label: 'Completion',
                   value: '${report.completionRatePct}%',
-                  progress: report.totalPlanned > 0
-                      ? report.totalApprovedAudits / report.totalPlanned
-                      : 0.0,
                 ),
               ),
             ],

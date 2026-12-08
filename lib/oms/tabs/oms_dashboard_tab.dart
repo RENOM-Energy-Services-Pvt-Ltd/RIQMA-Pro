@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/oms_nc_item.dart';
@@ -94,37 +96,29 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'NC Dashboard',
-                  style: TextStyle(
-                    fontSize: 22,
+                  'Site: ${widget.userProfile.scopeSummary}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 20,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.4,
                   ),
                 ),
               ),
+              const SizedBox(width: 10),
               _buildFyBadge(),
             ],
           ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Scope: ${widget.userProfile.scopeSummary}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              if (availableSites.length > 2) _buildSiteDropdown(availableSites),
-            ],
-          ),
+          if (availableSites.length > 2) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: _buildSiteDropdown(availableSites),
+            ),
+          ],
           const SizedBox(height: 16),
 
           // Role Priority Banner
@@ -136,7 +130,6 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
                   'Verify engineer actions and forward approved closures to Auditor.',
               buttonLabel: 'Review Now',
               color: const Color(0xFF0284C7),
-              icon: Icons.rate_review_outlined,
               onTap: () => widget.onNavigateToQueue(
                 const OmsQueueFilterRequest(initialSegmentIndex: 0),
               ),
@@ -151,7 +144,6 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
                   'Review remarks from reviewer and resubmit updated proof photos.',
               buttonLabel: 'Fix Now',
               color: const Color(0xFFD97706),
-              icon: Icons.replay_circle_filled_outlined,
               onTap: () => widget.onNavigateToQueue(
                 const OmsQueueFilterRequest(
                   initialSegmentIndex: 0,
@@ -163,98 +155,77 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
           ],
 
           // 2x2 KPI Summary Grid
-          Row(
-            children: [
-              Expanded(
-                child: _buildMetricCard(
-                  context: context,
-                  title: 'Open NCs',
-                  value: '$openEngineerCount',
-                  subtitle: reworkEngineerCount > 0
-                      ? '$reworkEngineerCount rework'
-                      : 'Action pending',
-                  icon: Icons.warning_amber_rounded,
-                  iconColor: const Color(0xFFEF4444),
-                  onTap: () => widget.onNavigateToQueue(
-                    OmsQueueFilterRequest(
-                      initialSegmentIndex:
-                          widget.userProfile.isSiteIncharge ? 1 : 0,
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _buildMetricCard(
+                    context: context,
+                    title: 'Open NCs',
+                    value: '$openEngineerCount',
+                    subtitle: reworkEngineerCount > 0
+                        ? '$reworkEngineerCount rework'
+                        : 'Action pending',
+                    accentColor: const Color(0xFFEF4444),
+                    onTap: () => widget.onNavigateToQueue(
+                      OmsQueueFilterRequest(
+                        initialSegmentIndex:
+                            widget.userProfile.isSiteIncharge ? 1 : 0,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _buildMetricCard(
-                  context: context,
-                  title: 'In Review',
-                  value: '$inReviewCount',
-                  subtitle: 'Incharge, Auditor, Mgr',
-                  icon: Icons.hourglass_top_rounded,
-                  iconColor: const Color(0xFFF59E0B),
-                  onTap: () => widget.onNavigateToQueue(
-                    OmsQueueFilterRequest(
-                      initialSegmentIndex:
-                          widget.userProfile.isSiteIncharge ? 0 : 1,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _buildMetricCard(
+                    context: context,
+                    title: 'In Review',
+                    value: '$inReviewCount',
+                    accentColor: const Color(0xFFF59E0B),
+                    onTap: () => widget.onNavigateToQueue(
+                      OmsQueueFilterRequest(
+                        initialSegmentIndex:
+                            widget.userProfile.isSiteIncharge ? 0 : 1,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _buildMetricCard(
-                  context: context,
-                  title: 'Closed (Approved)',
-                  value: '$closedCount',
-                  subtitle: 'Of $totalNcs total NCs',
-                  icon: Icons.check_circle_outline_rounded,
-                  iconColor: const Color(0xFF10B981),
-                  onTap: () => widget.onNavigateToQueue(
-                    const OmsQueueFilterRequest(initialSegmentIndex: 2),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _buildMetricCard(
-                  context: context,
-                  title: 'Closure Rate',
-                  value: '$closureRate%',
-                  icon: Icons.pie_chart_outline_rounded,
-                  iconColor: const Color(0xFF6366F1),
-                  progress: totalNcs > 0
-                      ? (closedCount / totalNcs).clamp(0.0, 1.0)
-                      : 1.0,
-                  onTap: () => widget.onNavigateToQueue(
-                    const OmsQueueFilterRequest(initialSegmentIndex: 2),
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 22),
-
-          // 4-Stage Cycle Pipeline
-          const Text(
-            'Closure Cycle Pipeline',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.2,
+              ],
             ),
           ),
           const SizedBox(height: 10),
-          _buildPipelineCard(
-            context: context,
-            openCount: openEngineerCount,
-            inchargeCount: inchargePendingCount,
-            auditorCount: auditorPendingCount,
-            managerCount: managerPendingCount,
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _buildMetricCard(
+                    context: context,
+                    title: 'Closed (Approved)',
+                    value: '$closedCount',
+                    subtitle: 'Of $totalNcs total NCs',
+                    accentColor: const Color(0xFF10B981),
+                    onTap: () => widget.onNavigateToQueue(
+                      const OmsQueueFilterRequest(initialSegmentIndex: 2),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _buildMetricCard(
+                    context: context,
+                    title: 'Closure Rate',
+                    value: '$closureRate%',
+                    subtitle: 'Of $totalNcs total NCs',
+                    accentColor: const Color(0xFF6366F1),
+                    onTap: () => widget.onNavigateToQueue(
+                      const OmsQueueFilterRequest(initialSegmentIndex: 2),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
 
           const SizedBox(height: 22),
@@ -403,7 +374,6 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
     required String subtitle,
     required String buttonLabel,
     required Color color,
-    required IconData icon,
     required VoidCallback onTap,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -423,15 +393,6 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.18),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, color: color, size: 22),
-          ),
-          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -481,11 +442,9 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
     required BuildContext context,
     required String title,
     required String value,
-    required IconData icon,
-    required Color iconColor,
+    required Color accentColor,
     required VoidCallback onTap,
     String? subtitle,
-    double? progress,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return InkWell(
@@ -500,7 +459,7 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
           ),
           boxShadow: [
             BoxShadow(
-              color: iconColor.withValues(alpha: isDark ? 0.08 : 0.09),
+              color: accentColor.withValues(alpha: isDark ? 0.08 : 0.09),
               blurRadius: 12,
               offset: const Offset(0, 4),
             ),
@@ -509,47 +468,18 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: iconColor.withValues(alpha: 0.14),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(icon, color: iconColor, size: 18),
-                ),
-                if (progress != null)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: iconColor.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      'YTD',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: iconColor,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
             Text(
               value,
-              style: const TextStyle(
-                fontSize: 24,
+              style: TextStyle(
+                fontSize: 25,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.5,
+                color: accentColor,
               ),
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 4),
             Text(
               title,
               maxLines: 1,
@@ -560,18 +490,7 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
                 fontWeight: FontWeight.w700,
               ),
             ),
-            if (progress != null) ...[
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  backgroundColor: iconColor.withValues(alpha: 0.15),
-                  valueColor: AlwaysStoppedAnimation<Color>(iconColor),
-                  minHeight: 5,
-                ),
-              ),
-            ] else if (subtitle != null) ...[
+            if (subtitle != null && subtitle.isNotEmpty) ...[
               const SizedBox(height: 3),
               Text(
                 subtitle,
@@ -583,137 +502,6 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
                 ),
               ),
             ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPipelineCard({
-    required BuildContext context,
-    required int openCount,
-    required int inchargeCount,
-    required int auditorCount,
-    required int managerCount,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
-        ),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _buildPipelineTile(
-              context: context,
-              label: 'Engineer',
-              count: openCount,
-              color: const Color(0xFFEF4444),
-              onTap: () => widget.onNavigateToQueue(
-                OmsQueueFilterRequest(
-                  initialSegmentIndex:
-                      widget.userProfile.isSiteIncharge ? 1 : 0,
-                  stageFilter: NcWorkflowStage.open,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _buildPipelineTile(
-              context: context,
-              label: 'Incharge',
-              count: inchargeCount,
-              color: const Color(0xFF0284C7),
-              onTap: () => widget.onNavigateToQueue(
-                OmsQueueFilterRequest(
-                  initialSegmentIndex:
-                      widget.userProfile.isSiteIncharge ? 0 : 1,
-                  stageFilter: NcWorkflowStage.pendingSiteIncharge,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _buildPipelineTile(
-              context: context,
-              label: 'Auditor',
-              count: auditorCount,
-              color: const Color(0xFF6366F1),
-              onTap: () => widget.onNavigateToQueue(
-                OmsQueueFilterRequest(
-                  initialSegmentIndex:
-                      widget.userProfile.isSiteIncharge ? 2 : 1,
-                  stageFilter: NcWorkflowStage.pendingAuditor,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _buildPipelineTile(
-              context: context,
-              label: 'Manager',
-              count: managerCount,
-              color: const Color(0xFF7C3AED),
-              onTap: () => widget.onNavigateToQueue(
-                OmsQueueFilterRequest(
-                  initialSegmentIndex:
-                      widget.userProfile.isSiteIncharge ? 2 : 1,
-                  stageFilter: NcWorkflowStage.pendingManager,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPipelineTile({
-    required BuildContext context,
-    required String label,
-    required int count,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color.withValues(alpha: 0.3)),
-        ),
-        child: Column(
-          children: [
-            Text(
-              '$count',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: color,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: Theme.of(context).colorScheme.onSurface,
-              ),
-            ),
           ],
         ),
       ),
@@ -744,28 +532,83 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildSeverityBar(
-            context: context,
-            label: 'CF (Critical Finding)',
-            count: cfCount,
-            total: totalOpen,
-            color: const Color(0xFFD32F2F),
-          ),
-          const SizedBox(height: 8),
-          _buildSeverityBar(
-            context: context,
-            label: 'MCF (Major Finding)',
-            count: mcfCount,
-            total: totalOpen,
-            color: const Color(0xFF1565C0),
-          ),
-          const SizedBox(height: 8),
-          _buildSeverityBar(
-            context: context,
-            label: 'Aobs (Observation)',
-            count: aobsCount,
-            total: totalOpen,
-            color: const Color(0xFF475569),
+          Row(
+            children: [
+              SizedBox(
+                width: 116,
+                height: 116,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CustomPaint(
+                      size: const Size(116, 116),
+                      painter: _SeverityDonutChartPainter(
+                        cfCount: cfCount,
+                        mcfCount: mcfCount,
+                        aobsCount: aobsCount,
+                        trackColor: isDark
+                            ? Colors.white12
+                            : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '$totalOpen',
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                            height: 1.0,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Open NCs',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildSeverityLegendItem(
+                      context: context,
+                      label: 'CF (Critical Finding)',
+                      count: cfCount,
+                      total: totalOpen,
+                      color: const Color(0xFFD32F2F),
+                    ),
+                    const SizedBox(height: 10),
+                    _buildSeverityLegendItem(
+                      context: context,
+                      label: 'MCF (Moderate Critical Finding)',
+                      count: mcfCount,
+                      total: totalOpen,
+                      color: const Color(0xFF1565C0),
+                    ),
+                    const SizedBox(height: 10),
+                    _buildSeverityLegendItem(
+                      context: context,
+                      label: 'Aobs (Observation)',
+                      count: aobsCount,
+                      total: totalOpen,
+                      color: const Color(0xFF334155),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
           const Divider(height: 22),
           Text(
@@ -817,42 +660,40 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
     );
   }
 
-  Widget _buildSeverityBar({
+  Widget _buildSeverityLegendItem({
     required BuildContext context,
     required String label,
     required int count,
     required int total,
     required Color color,
   }) {
-    final pct = total > 0 ? (count / total).clamp(0.0, 1.0) : 0.0;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final pct = total > 0 ? ((count / total) * 100).round() : 0;
+    return Row(
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-            ),
-            Text(
-              '$count',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w800,
-                color: color,
-              ),
-            ),
-          ],
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(3),
+          ),
         ),
-        const SizedBox(height: 4),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(
-            value: pct,
-            backgroundColor: color.withValues(alpha: 0.14),
-            valueColor: AlwaysStoppedAnimation<Color>(color),
-            minHeight: 6,
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          '$count ($pct%)',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: color,
           ),
         ),
       ],
@@ -1012,19 +853,6 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    Icons.wind_power_rounded,
-                    color: statusColor,
-                    size: 17,
-                  ),
-                ),
-                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1194,4 +1022,65 @@ class _EngineerWorkload {
   int closedCount = 0;
 
   _EngineerWorkload({required this.name});
+}
+
+class _SeverityDonutChartPainter extends CustomPainter {
+  final int cfCount;
+  final int mcfCount;
+  final int aobsCount;
+  final Color trackColor;
+
+  _SeverityDonutChartPainter({
+    required this.cfCount,
+    required this.mcfCount,
+    required this.aobsCount,
+    required this.trackColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final total = cfCount + mcfCount + aobsCount;
+    final center = Offset(size.width / 2, size.height / 2);
+    const strokeWidth = 14.0;
+    final radius = (size.shortestSide - strokeWidth) / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+
+    final basePaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    canvas.drawCircle(center, radius, basePaint);
+
+    if (total <= 0) return;
+
+    final segments = <(int count, Color color)>[
+      (cfCount, const Color(0xFFD32F2F)),
+      (mcfCount, const Color(0xFF1565C0)),
+      (aobsCount, const Color(0xFF334155)),
+    ].where((s) => s.$1 > 0).toList();
+
+    final hasGap = segments.length > 1;
+    final gapAngle = hasGap ? 0.05 : 0.0;
+    final availableSweep = (2 * math.pi) - (gapAngle * segments.length);
+
+    var startAngle = -math.pi / 2;
+    for (final seg in segments) {
+      final sweep = (seg.$1 / total) * availableSweep;
+      final paint = Paint()
+        ..color = seg.$2
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.butt;
+      canvas.drawArc(rect, startAngle, sweep, false, paint);
+      startAngle += sweep + gapAngle;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SeverityDonutChartPainter oldDelegate) {
+    return oldDelegate.cfCount != cfCount ||
+        oldDelegate.mcfCount != mcfCount ||
+        oldDelegate.aobsCount != aobsCount ||
+        oldDelegate.trackColor != trackColor;
+  }
 }

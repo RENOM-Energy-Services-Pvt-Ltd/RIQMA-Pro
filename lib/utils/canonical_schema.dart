@@ -190,11 +190,81 @@ class CanonicalSchema {
         map['level'],
       ]);
 
+  static final Map<String, String> _turbineIdToName = <String, String>{};
+  static bool _turbinesPreloaded = false;
+
+  /// Loads `turbinename` master collection once so any document storing a
+  /// Firestore turbine doc ID in `turbine_id` resolves to a human-readable label.
+  static Future<void> preloadTurbineNames({
+    FirebaseFirestore? firestore,
+    bool forceRefresh = false,
+  }) async {
+    if (_turbinesPreloaded && !forceRefresh) return;
+    try {
+      final db = firestore ?? FirebaseFirestore.instance;
+      final snap = await db
+          .collection('turbinename')
+          .get()
+          .timeout(const Duration(seconds: 6));
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        final name = firstNonEmpty([
+          data['turbine_name'],
+          data['name'],
+        ]);
+        if (name.isNotEmpty) {
+          _turbineIdToName[doc.id] = name;
+        }
+      }
+      _turbinesPreloaded = true;
+    } catch (_) {
+      // Ignore lookup errors; callers fall back to raw turbine fields.
+    }
+  }
+
+  /// Resolves a raw turbine value via cached `turbinename` lookup when needed.
+  static String resolveTurbineLabel(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return _turbineIdToName[trimmed] ?? trimmed;
+  }
+
+  static String readNcCategory(Map<String, dynamic> map) => firstNonEmpty([
+        map[ncCategory],
+        map['nc_category_name'],
+        map['ncCategory'],
+      ]);
+
   static DateTime? parseDate(dynamic val) {
     if (val is Timestamp) return val.toDate();
     if (val is DateTime) return val;
     if (val is int) return DateTime.fromMillisecondsSinceEpoch(val);
-    if (val is String) return DateTime.tryParse(val.trim());
+    if (val is String) {
+      final trimmed = val.trim();
+      if (trimmed.isEmpty) return null;
+      final iso = DateTime.tryParse(trimmed);
+      if (iso != null) return iso;
+      final slashMatch =
+          RegExp(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$').firstMatch(trimmed);
+      if (slashMatch != null) {
+        final d = int.tryParse(slashMatch.group(1)!);
+        final m = int.tryParse(slashMatch.group(2)!);
+        final y = int.tryParse(slashMatch.group(3)!);
+        if (d != null && m != null && y != null) {
+          return DateTime(y, m, d);
+        }
+      }
+      final dotMatch =
+          RegExp(r'^(\d{1,2})\.(\d{1,2})\.(\d{4})$').firstMatch(trimmed);
+      if (dotMatch != null) {
+        final d = int.tryParse(dotMatch.group(1)!);
+        final m = int.tryParse(dotMatch.group(2)!);
+        final y = int.tryParse(dotMatch.group(3)!);
+        if (d != null && m != null && y != null) {
+          return DateTime(y, m, d);
+        }
+      }
+    }
     return null;
   }
 

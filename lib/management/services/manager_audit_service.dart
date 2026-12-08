@@ -237,7 +237,11 @@ class AuditSubmissionItem {
   });
 
   /// Constructs an [AuditSubmissionItem] from a raw map and document ID.
-  factory AuditSubmissionItem.fromMap(String id, Map<String, dynamic> data) {
+  factory AuditSubmissionItem.fromMap(
+    String id,
+    Map<String, dynamic> data, {
+    Map<String, String> siteToStateFallback = const <String, String>{},
+  }) {
     final rawAuditData = data['audit_data'];
     final auditDataMap = rawAuditData is Map
         ? Map<String, dynamic>.from(rawAuditData)
@@ -249,7 +253,7 @@ class AuditSubmissionItem {
       final t = Map<String, dynamic>.from(entry.value as Map);
       final rawSev = CanonicalSchema.readSeverity(t);
       final status = (t['status'] ?? '').toString().trim();
-      final isNotOk = status.toLowerCase() == 'not ok';
+      final isNotOk = CanonicalSchema.isNotOkStatus(status);
 
       tasks.add(
         AuditTaskEntry(
@@ -272,14 +276,10 @@ class AuditSubmissionItem {
           remarks: (t['remarks'] ?? '').toString().trim(),
           rootCause: (t[CanonicalSchema.rootCause] ?? '').toString().trim(),
           actionPlan: (t[CanonicalSchema.actionPlan] ?? '').toString().trim(),
-          ncCategory: CanonicalSchema.firstNonEmpty([
-            t[CanonicalSchema.ncCategory],
-            t['nc_category_name'],
-          ]),
+          ncCategory: CanonicalSchema.readNcCategory(t),
           piStatus: (t['pi_status'] ?? '').toString().trim(),
           piNumber: (t['pi_number'] ?? '').toString().trim(),
-          referenceName:
-              (t[CanonicalSchema.referenceName] ?? '').toString().trim(),
+          referenceName: '',
           targetDate: CanonicalSchema.parseDate(t['target_date']),
           isCorrected: t['is_corrected'] == true,
           closureRemark: CanonicalSchema.readClosureRemark(t),
@@ -309,12 +309,14 @@ class AuditSubmissionItem {
     );
 
     final auditDate = CanonicalSchema.parseDate(data['timestamp']) ??
+        CanonicalSchema.parseDate(data['audit_date']) ??
+        CanonicalSchema.parseDate(data['actual_date_of_maintenance']) ??
         CanonicalSchema.parseDate(data['actual_date_maintenance']) ??
         CanonicalSchema.parseDate(data['completed_at']) ??
         CanonicalSchema.parseDate(data['created_at']) ??
         DateTime.now();
 
-    final rawPmTeam = data['pm_team'];
+    final rawPmTeam = data['pm_team_members'] ?? data['pm_team'];
     final pmTeam = rawPmTeam is List
         ? rawPmTeam
             .map((e) => e.toString().trim())
@@ -323,30 +325,43 @@ class AuditSubmissionItem {
         : (rawPmTeam?.toString().trim() ?? '');
 
     final rawPlanId = data['plan_id']?.toString().trim();
+    final resolvedSite = CanonicalSchema.firstNonEmpty([
+      data['site_name'],
+      data['site'],
+      'Unknown Site',
+    ]);
+    final directState =
+        CanonicalSchema.firstNonEmpty([data['state_name'], data['state']]);
+    final resolvedState = directState.isNotEmpty
+        ? directState
+        : (siteToStateFallback[resolvedSite.toLowerCase()] ?? '');
+
+    final rawTurbine = CanonicalSchema.firstNonEmpty([
+      data['turbine_name'],
+      data['turbine'],
+      data['turbine_id'],
+      data['turbineId'],
+      'Unknown Turbine',
+    ]);
+    final resolvedTurbine = CanonicalSchema.resolveTurbineLabel(rawTurbine);
 
     return AuditSubmissionItem(
       id: id,
       raw: data,
-      state: CanonicalSchema.firstNonEmpty([data['state'], data['state_name']]),
-      site: CanonicalSchema.firstNonEmpty([
-        data['site'],
-        data['site_name'],
-        'Unknown Site',
-      ]),
-      turbine: CanonicalSchema.firstNonEmpty([
-        data['turbine'],
-        data['turbine_name'],
-        data['turbine_id'],
-        'Unknown Turbine',
-      ]),
+      state: resolvedState,
+      site: resolvedSite,
+      turbine: resolvedTurbine.isNotEmpty ? resolvedTurbine : rawTurbine,
       turbineModel: CanonicalSchema.firstNonEmpty([
         data['turbine_model'],
         data['turbine_model_name'],
+        data['model'],
+        data['model_name'],
       ]),
       turbineMake: (data['turbine_make'] ?? '').toString().trim(),
       ratingKw: CanonicalSchema.firstNonEmpty([
-        data['rating_kw'],
         data['wtg_rating'],
+        data['rating_kw'],
+        data['turbine_rating'],
       ]),
       customerName: (data['customer_name'] ?? '').toString().trim(),
       auditorId: (data['auditor_id'] ?? '').toString().trim(),
@@ -372,12 +387,17 @@ class AuditSubmissionItem {
           CanonicalSchema.parseDate(data['reviewed_at']),
       maintenanceType: (data['maintenance_type'] ?? '').toString().trim(),
       assessmentStage: (data['assessment_stage'] ?? '').toString().trim(),
-      pmLead: (data['pm_lead'] ?? '').toString().trim(),
+      pmLead: CanonicalSchema.firstNonEmpty([
+        data['pm_team_leader'],
+        data['pm_lead'],
+      ]),
       pmTeam: pmTeam,
-      planMaintenanceDate:
-          CanonicalSchema.parseDate(data['plan_date_maintenance']),
-      actualMaintenanceDate:
-          CanonicalSchema.parseDate(data['actual_date_maintenance']),
+      planMaintenanceDate: CanonicalSchema.parseDate(
+        data['plan_date_of_maintenance'] ?? data['plan_date_maintenance'],
+      ),
+      actualMaintenanceDate: CanonicalSchema.parseDate(
+        data['actual_date_of_maintenance'] ?? data['actual_date_maintenance'],
+      ),
       tasks: tasks,
       scoreSummary: summary,
     );
@@ -390,6 +410,36 @@ class ManagerAuditService {
 
   /// Shared singleton instance.
   static final ManagerAuditService instance = ManagerAuditService._();
+
+  final Map<String, String> _siteToStateFallback = <String, String>{};
+  bool _lookupsLoaded = false;
+
+  Future<void> _ensureLookupsLoaded() async {
+    if (_lookupsLoaded) return;
+    _lookupsLoaded = true;
+    await CanonicalSchema.preloadTurbineNames();
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('sites')
+          .get()
+          .timeout(const Duration(seconds: 6));
+      for (final d in snap.docs) {
+        final sData = d.data();
+        final sName = CanonicalSchema.firstNonEmpty([
+          sData['site_name'],
+          sData['name'],
+          sData['site'],
+        ]);
+        final stName = CanonicalSchema.firstNonEmpty([
+          sData['state_name'],
+          sData['state'],
+        ]);
+        if (sName.isNotEmpty && stName.isNotEmpty) {
+          _siteToStateFallback[sName.toLowerCase()] = stName;
+        }
+      }
+    } catch (_) {}
+  }
 
   /// Canonical status classifier handling legacy and web/mobile status fields.
   static AuditReviewBucket classifyAuditStatus(Map<String, dynamic> data) {
@@ -420,15 +470,20 @@ class ManagerAuditService {
       return AuditReviewBucket.correction;
     }
 
-    if (docStatus == 'pending_manager_approval' ||
-        docStatus == 'pending_approval' ||
-        docStatus == 'submitted' ||
-        docStatus == 'pending_review') {
-      return AuditReviewBucket.pendingReview;
-    }
-
     if (docStatus == 'pending_self_review' || docStatus == 'draft') {
       return AuditReviewBucket.selfReview;
+    }
+
+    if (docStatus == 'pending' ||
+        docStatus == 'pending_manager_approval' ||
+        docStatus == 'pending_approval' ||
+        docStatus == 'submitted' ||
+        docStatus == 'pending_review' ||
+        docStatus == 'pending_2' ||
+        docStatus == 'pending_3' ||
+        docStatus == 'pending_4' ||
+        docStatus.startsWith('pending_')) {
+      return AuditReviewBucket.pendingReview;
     }
 
     // Fallback: inspect task-level admin_status
@@ -463,27 +518,30 @@ class ManagerAuditService {
 
   /// Watches all `audit_submissions` filtered by optional [assignedState].
   Stream<List<AuditSubmissionItem>> watchAudits({String? assignedState}) {
-    final targetState = assignedState?.trim().toLowerCase();
-    final hasStateFilter = targetState != null &&
-        targetState.isNotEmpty &&
-        targetState != 'all';
+    final hasStateFilter =
+        !UserSessionProvider.isNonTerritorialState(assignedState);
+    final targetState = assignedState?.trim().toLowerCase() ?? '';
 
     return FirebaseFirestore.instance
         .collection('audit_submissions')
         .snapshots()
-        .map((snapshot) {
+        .asyncMap((snapshot) async {
+      await _ensureLookupsLoaded();
       final items = <AuditSubmissionItem>[];
       for (final doc in snapshot.docs) {
         final data = doc.data();
+        final item = AuditSubmissionItem.fromMap(
+          doc.id,
+          data,
+          siteToStateFallback: _siteToStateFallback,
+        );
         if (hasStateFilter) {
-          final docState =
-              CanonicalSchema.firstNonEmpty([data['state'], data['state_name']])
-                  .toLowerCase();
+          final docState = item.state.trim().toLowerCase();
           if (docState.isNotEmpty && docState != targetState) {
             continue;
           }
         }
-        items.add(AuditSubmissionItem.fromMap(doc.id, data));
+        items.add(item);
       }
       items.sort((a, b) => b.auditDate.compareTo(a.auditDate));
       return items;

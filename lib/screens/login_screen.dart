@@ -27,7 +27,6 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isButtonPressed = false;
   bool _isButtonHovered = false;
   String _appVersion = '';
-  AppWorkspaceMode _selectedMode = AppWorkspaceMode.auditor;
 
   @override
   void initState() {
@@ -90,10 +89,8 @@ class _LoginScreenState extends State<LoginScreen> {
         // Optional portal sync
       }
 
-      // Resolve role & enforce selected workspace mode
-      final session = await sessionProvider.resolveAndLoadSession(
-        requestedMode: _selectedMode,
-      );
+      // Resolve role & automatically route to role workspace
+      final session = await sessionProvider.resolveAndLoadSession();
 
       // Log successful login
       await ActivityLogService.instance.logActivity(
@@ -101,7 +98,7 @@ class _LoginScreenState extends State<LoginScreen> {
         description: 'User $username (${session?.roleLabel ?? 'AUDITOR'}) logged in',
         metadata: {
           'loginMethod': 'email',
-          'workspaceMode': session?.workspaceMode.name ?? _selectedMode.name,
+          'workspaceMode': session?.workspaceMode.name ?? 'auditor',
         },
       );
     } on UnauthorizedWorkspaceException catch (authzErr) {
@@ -126,9 +123,7 @@ class _LoginScreenState extends State<LoginScreen> {
           username: username,
           password: password,
         );
-        final session = await sessionProvider.resolveAndLoadSession(
-          requestedMode: _selectedMode,
-        );
+        final session = await sessionProvider.resolveAndLoadSession();
         renomSuccess = true;
         await ActivityLogService.instance.logActivity(
           actionType: 'LOGIN',
@@ -136,7 +131,7 @@ class _LoginScreenState extends State<LoginScreen> {
           metadata: {
             'loginMethod': 'renom_server_api',
             'empCode': user.empCode,
-            'workspaceMode': session?.workspaceMode.name ?? _selectedMode.name,
+            'workspaceMode': session?.workspaceMode.name ?? 'auditor',
           },
         );
       } on UnauthorizedWorkspaceException catch (authzErr) {
@@ -417,78 +412,6 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  Widget _buildWorkspaceModeSelector(bool isDark) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: isDark ? Colors.black26 : const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
-            ),
-          ),
-          child: Row(
-            children: [
-              _buildModeSegment(
-                label: 'Auditor',
-                mode: AppWorkspaceMode.auditor,
-                isDark: isDark,
-              ),
-              _buildModeSegment(
-                label: 'Management',
-                mode: AppWorkspaceMode.management,
-                isDark: isDark,
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildModeSegment({
-    required String label,
-    required AppWorkspaceMode mode,
-    required bool isDark,
-  }) {
-    final isSelected = _selectedMode == mode;
-    return Expanded(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _isLoading
-            ? null
-            : () {
-                setState(() {
-                  _selectedMode = mode;
-                });
-              },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          decoration: BoxDecoration(
-            color: isSelected ? _primaryTeal : Colors.transparent,
-            borderRadius: BorderRadius.circular(7),
-          ),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-              color: isSelected
-                  ? Colors.white
-                  : (isDark ? Colors.white70 : const Color(0xFF475569)),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -572,7 +495,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                                 const SizedBox(height: 14),
                                 Text(
-                                  'Enter your credentials to continue',
+                                  'Welcome, Login in to your account',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontSize: 15,
@@ -583,8 +506,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                 ),
                                 const SizedBox(height: 22),
-                                _buildWorkspaceModeSelector(isDark),
-                                const SizedBox(height: 16),
                                 TextField(
                                   controller: _usernameController,
                                   textInputAction: TextInputAction.next,

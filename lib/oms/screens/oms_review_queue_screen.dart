@@ -6,7 +6,7 @@ import '../services/oms_nc_repository.dart';
 import '../tabs/oms_dashboard_tab.dart';
 import '../tabs/oms_nc_queue_tab.dart';
 import '../tabs/oms_score_tab.dart';
-import 'oms_nc_workspace_screen.dart';
+import 'oms_nc_main_categories_screen.dart';
 
 /// Dedicated NC Review Queue & OMS Overview screen opened from Auditor/Manager Dashboard.
 class OmsReviewQueueScreen extends StatefulWidget {
@@ -59,23 +59,13 @@ class _OmsReviewQueueScreenState extends State<OmsReviewQueueScreen> {
               ),
             ),
           ),
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                isManager ? 'Manager NC Approvals' : 'Auditor NC Verification',
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
-              ),
-              Text(
-                widget.userProfile.scopeSummary,
-                style: const TextStyle(fontSize: 11, color: Colors.white70),
-              ),
-            ],
+          title: Text(
+            isManager ? 'Manager NC Approvals' : 'Auditor NC Verification',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
           ),
           bottom: isManager
               ? PreferredSize(
@@ -135,12 +125,14 @@ class _OmsReviewQueueScreenState extends State<OmsReviewQueueScreen> {
                 },
                 onOpenTurbineNcs: (items, title) {
                   if (items.isEmpty) return;
+                  final first = items.first;
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => OmsNcWorkspaceScreen(
-                        items: items,
+                      builder: (_) => OmsNcMainCategoriesScreen(
                         userProfile: widget.userProfile,
-                        titleOverride: title,
+                        site: first.site,
+                        turbine: first.turbine,
+                        initialItems: items,
                       ),
                     ),
                   );

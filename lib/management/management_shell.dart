@@ -8,10 +8,6 @@ import 'package:provider/provider.dart';
 
 import '../../core/auth/user_session_provider.dart';
 import '../../core/design/app_design_tokens.dart';
-import '../../core/design/clean_widgets.dart';
-import '../../oms/models/oms_user_profile.dart';
-import '../../oms/screens/oms_review_queue_screen.dart';
-import '../../oms/services/oms_nc_repository.dart';
 import '../../screens/activity_log_screen.dart';
 import '../../screens/settings_screen.dart';
 import '../../services/activity_log_service.dart';
@@ -127,70 +123,6 @@ class _ManagementShellState extends State<ManagementShell> {
     super.dispose();
   }
 
-  Widget _buildManagerNcApprovalAction(
-    BuildContext context,
-    UserSession session,
-  ) {
-    final profile = OmsUserProfile(
-      uid: session.actorId,
-      name: session.name,
-      email: session.email,
-      employeeId: session.username,
-      role: OmsUserRole.manager,
-      roleDisplay: session.roleLabel,
-      teamType: 'management',
-      assignedState: session.assignedState ?? '',
-      assignedSites: session.assignedSites,
-    );
-
-    return StreamBuilder<int>(
-      stream: OmsNcRepository.instance.watchPendingActionCount(profile),
-      builder: (context, snapshot) {
-        final pending = snapshot.data ?? 0;
-        return IconButton(
-          tooltip: 'Manager NC Approvals',
-          icon: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              const Icon(Icons.fact_check_outlined),
-              if (pending > 0)
-                Positioned(
-                  right: -6,
-                  top: -6,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4.5,
-                      vertical: 1.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFD32F2F),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      pending > 99 ? '99+' : '$pending',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => OmsReviewQueueScreen(userProfile: profile),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
   Future<void> _showLogoutConfirmation(
     BuildContext context,
     UserSession session,
@@ -279,6 +211,7 @@ class _ManagementShellState extends State<ManagementShell> {
                   systemNavigationBarIconBrightness: Brightness.dark,
                 ),
           title: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               SvgPicture.asset(
                 'assets/images/renom_logo.svg',
@@ -297,16 +230,9 @@ class _ManagementShellState extends State<ManagementShell> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              CleanStatusPill(
-                label: session.roleLabel,
-                tone: CleanBadgeTone.info,
-                compact: true,
-              ),
             ],
           ),
           actions: [
-            _buildManagerNcApprovalAction(context, session),
             IconButton(
               icon: const Icon(Icons.notifications_outlined),
               onPressed: () {

@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_html/flutter_html.dart';
 import 'package:intl/intl.dart';
 
 import '../../screens/audit_task_screen.dart' show FastPageScrollPhysics;
@@ -45,8 +44,6 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
 
   late List<OmsNcItem> _items;
   late int _currentPage;
-  List<String> _rootCauses = [];
-  List<String> _materialStatuses = [];
   bool _isSubmitting = false;
 
   // Per-page keys so bottom CTA can validate and submit the active page cleanly.
@@ -59,19 +56,6 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
     _currentPage =
         _items.isEmpty ? 0 : widget.initialIndex.clamp(0, _items.length - 1);
     _pageController = PageController(initialPage: _currentPage);
-    _loadConfigs();
-  }
-
-  Future<void> _loadConfigs() async {
-    final results = await Future.wait([
-      OmsNcRepository.instance.fetchRootCauses(),
-      OmsNcRepository.instance.fetchMaterialStatuses(),
-    ]);
-    if (!mounted) return;
-    setState(() {
-      _rootCauses = results[0];
-      _materialStatuses = results[1];
-    });
   }
 
   @override
@@ -133,6 +117,10 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
       _items[index] = OmsNcItem(
         auditId: old.auditId,
         taskKey: old.taskKey,
+        auditUniqueId: old.auditUniqueId,
+        ncUniqueId: old.ncUniqueId,
+        ncSortKey: old.ncSortKey,
+        storageBasePath: old.storageBasePath,
         state: old.state,
         site: old.site,
         turbine: old.turbine,
@@ -151,6 +139,7 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
         checkpointHtml: old.checkpointHtml,
         mainCategory: old.mainCategory,
         subCategory: old.subCategory,
+        ncCategory: old.ncCategory,
         referenceName: old.referenceName,
         severity: old.severity,
         observation: old.observation,
@@ -275,9 +264,45 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  OmsSeverityBadge(
-                    severity: currentItem.severity,
-                    darkSurface: true,
+                  InkWell(
+                    onTap: () => OmsCycleStepper.showHistorySheet(
+                      context,
+                      stage: currentItem.stage,
+                      history: currentItem.workflowHistory,
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.history_rounded,
+                            size: 14,
+                            color: Colors.white,
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            'Cycle History',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -314,8 +339,6 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
                           key: _keyFor(item.compositeId),
                           item: item,
                           userProfile: widget.userProfile,
-                          rootCauses: _rootCauses,
-                          materialStatuses: _materialStatuses,
                           isPageScrolling: _isPageScrolling,
                           isTextEditing: _isTextEditing,
                           onSubmittingChanged: (val) {
@@ -455,8 +478,6 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
 class _NcWorkspacePage extends StatefulWidget {
   final OmsNcItem item;
   final OmsUserProfile userProfile;
-  final List<String> rootCauses;
-  final List<String> materialStatuses;
   final ValueNotifier<bool> isPageScrolling;
   final ValueNotifier<bool> isTextEditing;
   final ValueChanged<bool> onSubmittingChanged;
@@ -465,8 +486,6 @@ class _NcWorkspacePage extends StatefulWidget {
   const _NcWorkspacePage({
     required this.item,
     required this.userProfile,
-    required this.rootCauses,
-    required this.materialStatuses,
     required this.isPageScrolling,
     required this.isTextEditing,
     required this.onSubmittingChanged,
@@ -482,12 +501,7 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
     with AutomaticKeepAliveClientMixin {
   // Engineer closure form state
   late final TextEditingController _closureRemarkController;
-  late final TextEditingController _piNumberController;
   late final FocusNode _closureRemarkFocusNode;
-  late final FocusNode _piNumberFocusNode;
-  String? _selectedRootCause;
-  bool _isMaterialRelated = false;
-  String? _selectedPiStatus;
   List<String> _closurePhotos = [];
   bool _draftLoaded = false;
 
@@ -505,17 +519,11 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
     super.initState();
     final item = widget.item;
     _closureRemarkController = TextEditingController(text: item.closureRemark);
-    _piNumberController = TextEditingController(text: item.piNumber);
-    _selectedRootCause =
-        item.rootCause.isNotEmpty ? item.rootCause : null;
-    _isMaterialRelated = item.isMaterialRelated;
-    _selectedPiStatus = item.piStatus.isNotEmpty ? item.piStatus : null;
     _closurePhotos = List<String>.from(item.closurePhotos);
 
     _reviewRemarkController = TextEditingController();
 
     _closureRemarkFocusNode = FocusNode()..addListener(_syncEditingFlag);
-    _piNumberFocusNode = FocusNode()..addListener(_syncEditingFlag);
     _reviewRemarkFocusNode = FocusNode()..addListener(_syncEditingFlag);
 
     if (widget.userProfile.isSiteEngineer && item.stage.canEngineerAct) {
@@ -524,9 +532,8 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
   }
 
   void _syncEditingFlag() {
-    widget.isTextEditing.value = _closureRemarkFocusNode.hasFocus ||
-        _piNumberFocusNode.hasFocus ||
-        _reviewRemarkFocusNode.hasFocus;
+    widget.isTextEditing.value =
+        _closureRemarkFocusNode.hasFocus || _reviewRemarkFocusNode.hasFocus;
   }
 
   Future<void> _restoreDraft() async {
@@ -537,16 +544,6 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
     setState(() {
       if (draft.closureRemark.isNotEmpty) {
         _closureRemarkController.text = draft.closureRemark;
-      }
-      if (draft.rootCause.isNotEmpty) {
-        _selectedRootCause = draft.rootCause;
-      }
-      _isMaterialRelated = draft.isMaterialRelated;
-      if (draft.piStatus.isNotEmpty) {
-        _selectedPiStatus = draft.piStatus;
-      }
-      if (draft.piNumber.isNotEmpty) {
-        _piNumberController.text = draft.piNumber;
       }
       if (draft.photoPaths.isNotEmpty) {
         _closurePhotos = List<String>.from(draft.photoPaths);
@@ -563,10 +560,10 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
       OmsClosureDraft(
         compositeId: widget.item.compositeId,
         closureRemark: _closureRemarkController.text,
-        rootCause: _selectedRootCause ?? '',
-        isMaterialRelated: _isMaterialRelated,
-        piStatus: _selectedPiStatus ?? '',
-        piNumber: _piNumberController.text,
+        rootCause: '',
+        isMaterialRelated: false,
+        piStatus: '',
+        piNumber: '',
         photoPaths: _closurePhotos,
         updatedAt: DateTime.now(),
       ),
@@ -575,16 +572,12 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
 
   @override
   void dispose() {
-    if (_closureRemarkFocusNode.hasFocus ||
-        _piNumberFocusNode.hasFocus ||
-        _reviewRemarkFocusNode.hasFocus) {
+    if (_closureRemarkFocusNode.hasFocus || _reviewRemarkFocusNode.hasFocus) {
       widget.isTextEditing.value = false;
     }
     _closureRemarkFocusNode.dispose();
-    _piNumberFocusNode.dispose();
     _reviewRemarkFocusNode.dispose();
     _closureRemarkController.dispose();
-    _piNumberController.dispose();
     _reviewRemarkController.dispose();
     super.dispose();
   }
@@ -647,16 +640,8 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
         _showError('Please enter Action Taken / Closure Remark');
         return;
       }
-      if ((_selectedRootCause ?? '').isEmpty) {
-        _showError('Please select a Root Cause');
-        return;
-      }
       if (_closurePhotos.isEmpty) {
         _showError('Please attach at least 1 Proof of Correction photo');
-        return;
-      }
-      if (_isMaterialRelated && (_selectedPiStatus ?? '').isEmpty) {
-        _showError('Please select Material / PI Status');
         return;
       }
 
@@ -698,11 +683,7 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
         item: widget.item,
         actor: widget.userProfile,
         closureRemark: _closureRemarkController.text.trim(),
-        rootCause: _selectedRootCause!,
         localPhotoPaths: _closurePhotos,
-        isMaterialRelated: _isMaterialRelated,
-        piStatus: _selectedPiStatus ?? '',
-        piNumber: _piNumberController.text.trim(),
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -817,7 +798,7 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
             const SizedBox(height: 10),
           ],
 
-          // 2. NC Details Card (Question + Observation + Finding Photos)
+          // 2. NC Details Card (Only NC Observation + Metadata + Finding Photos)
           OmsElectricCard(
             sectionTitle: 'NC Details',
             tagColor: const Color(0xFF1A237E),
@@ -825,32 +806,17 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (item.checkpointHtml.isNotEmpty)
-                  Html(
-                    data: item.checkpointHtml,
-                    style: {
-                      'body': Style(
-                        fontSize: FontSize(14.0),
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.onSurface,
-                        margin: Margins.zero,
-                        padding: HtmlPaddings.zero,
-                      ),
-                    },
-                  )
-                else
-                  Text(
-                    item.checkpoint,
-                    style: const TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.bold,
-                      height: 1.3,
-                    ),
-                  ),
-                const SizedBox(height: 8),
+                _buildObservationBox(
+                  context,
+                  item.observation.isNotEmpty
+                      ? item.observation
+                      : 'No NC observation recorded.',
+                ),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (item.ncUniqueId.isNotEmpty)
                       _buildMetaPill(
@@ -868,17 +834,11 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
                       auditDateStr,
                       const Color(0xFF475569),
                     ),
-                    if (item.auditorName.isNotEmpty)
+                    OmsSeverityBadge(severity: item.severity),
+                    if (item.ncCategory.isNotEmpty)
                       _buildMetaPill(
-                        Icons.person_outline,
-                        item.auditorName,
-                        const Color(0xFF00897B),
-                      ),
-                    if (item.referenceName.isNotEmpty &&
-                        item.referenceName != 'N/A')
-                      _buildMetaPill(
-                        Icons.menu_book_outlined,
-                        item.referenceName,
+                        Icons.category_outlined,
+                        item.ncCategory,
                         const Color(0xFF0284C7),
                       ),
                     if (item.assignedEngineerName.isNotEmpty)
@@ -889,10 +849,6 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
                       ),
                   ],
                 ),
-                if (item.observation.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  _buildObservationBox(context, item.observation),
-                ],
                 if (item.auditPhotos.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   const Text(
@@ -911,19 +867,7 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
           ),
           const SizedBox(height: 10),
 
-          // 3. 4-Stage Cycle Progress Card
-          OmsElectricCard(
-            sectionTitle: 'Cycle Progress',
-            tagColor: const Color(0xFF00897B),
-            trailingHeader: OmsStageBadge(stage: item.stage),
-            child: OmsCycleStepper(
-              stage: item.stage,
-              history: item.workflowHistory,
-            ),
-          ),
-          const SizedBox(height: 10),
-
-          // 4. Closure Details Card (Editable for Site Engineer or Read-Only + Comparison)
+          // 3. Closure Details Card (Editable for Site Engineer or Read-Only + Comparison)
           OmsElectricCard(
             sectionTitle: 'Closure Details',
             tagColor: item.stage.isClosed
@@ -1081,7 +1025,7 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Auditor Observation',
+            'NC Observation',
             style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w700,
@@ -1092,7 +1036,8 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
           Text(
             observation,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
               color: Theme.of(context).colorScheme.onSurface,
               height: 1.38,
             ),
@@ -1166,21 +1111,6 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
   }
 
   Widget _buildEngineerClosureForm(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final rootCauseItems = List<String>.from(widget.rootCauses);
-    if (_selectedRootCause != null &&
-        _selectedRootCause!.isNotEmpty &&
-        !rootCauseItems.contains(_selectedRootCause)) {
-      rootCauseItems.insert(0, _selectedRootCause!);
-    }
-
-    final piItems = List<String>.from(widget.materialStatuses);
-    if (_selectedPiStatus != null &&
-        _selectedPiStatus!.isNotEmpty &&
-        !piItems.contains(_selectedPiStatus)) {
-      piItems.insert(0, _selectedPiStatus!);
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1192,132 +1122,6 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
           isMandatory: true,
           onChanged: (_) => _saveDraft(),
         ),
-        const SizedBox(height: 10),
-
-        DropdownButtonFormField<String>(
-          initialValue: _selectedRootCause,
-          isExpanded: true,
-          decoration: InputDecoration(
-            labelText: 'Root Cause *',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(
-                color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
-                width: 1.2,
-              ),
-            ),
-            filled: true,
-            fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          ),
-          items: rootCauseItems
-              .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-              .toList(),
-          onChanged: (val) {
-            setState(() => _selectedRootCause = val);
-            _saveDraft();
-          },
-        ),
-        const SizedBox(height: 12),
-
-        const Text(
-          'Material / Spare Required?',
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(
-              child: OmsDiagonalActionButton(
-                label: 'No',
-                isSelected: !_isMaterialRelated,
-                color: const Color(0xFF475569),
-                icon: Icons.check_circle_outline,
-                compact: true,
-                isPageScrolling: widget.isPageScrolling,
-                onTap: () {
-                  setState(() => _isMaterialRelated = false);
-                  _saveDraft();
-                },
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OmsDiagonalActionButton(
-                label: 'Yes',
-                isSelected: _isMaterialRelated,
-                color: const Color(0xFF1565C0),
-                icon: Icons.inventory_2_outlined,
-                compact: true,
-                isPageScrolling: widget.isPageScrolling,
-                onTap: () {
-                  setState(() => _isMaterialRelated = true);
-                  _saveDraft();
-                },
-              ),
-            ),
-          ],
-        ),
-
-        if (_isMaterialRelated) ...[
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: _selectedPiStatus,
-            isExpanded: true,
-            decoration: InputDecoration(
-              labelText: 'Material / PI Status *',
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(
-                  color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
-                  width: 1.2,
-                ),
-              ),
-              filled: true,
-              fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            ),
-            items: piItems
-                .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                .toList(),
-            onChanged: (val) {
-              setState(() => _selectedPiStatus = val);
-              _saveDraft();
-            },
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _piNumberController,
-            focusNode: _piNumberFocusNode,
-            onChanged: (_) => _saveDraft(),
-            onTapOutside: (_) => FocusScope.of(context).unfocus(),
-            decoration: InputDecoration(
-              labelText: 'PI / PR Number (Optional)',
-              hintText: 'Enter indent or PO reference',
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(
-                  color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
-                  width: 1.2,
-                ),
-              ),
-              filled: true,
-              fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            ),
-          ),
-        ],
-
         const SizedBox(height: 14),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1501,19 +1305,6 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
             const SizedBox(height: 8),
           ],
           _buildInfoRow('Action Taken', item.closureRemark),
-          if (item.rootCause.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            _buildInfoRow('Root Cause', item.rootCause),
-          ],
-          if (item.isMaterialRelated) ...[
-            const SizedBox(height: 6),
-            _buildInfoRow(
-              'Material / PI',
-              item.piNumber.isNotEmpty
-                  ? '${item.piStatus} (PI: ${item.piNumber})'
-                  : item.piStatus,
-            ),
-          ],
           const SizedBox(height: 12),
           OmsBeforeAfterStrip(
             beforePhotos: item.auditPhotos,

@@ -60,10 +60,10 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - Unified Firebase Storage folder hierarchy (Audit Images/<State>/<Site>/<Turbine>_<Month>_<Year>/{NC Observation Images, NC Closure Images})
-            - Unique Audit ID (AUD-...) and ordered Reference -> Main Category -> Task NC Unique ID (NC-...) generation for Not OK points
-            - OMS Site Team NC closure image storage alignment and automatic old Storage photo cleanup on replace/delete
-            - Startup performance and stability improvements
+            - Automatic role-based workspace routing and non-territorial Admin/HO state handling
+            - OMS 2-column Main/Sub-Category NC navigation and dynamic score calculation
+            - Manager Reviews NC Approvals switcher integration
+            - Splash screen, Settings, and OMS/Management UI refinements
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

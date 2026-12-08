@@ -110,6 +110,22 @@ class RenomAuthService {
 
   final ValueNotifier<RenomUser?> userNotifier = ValueNotifier<RenomUser?>(null);
 
+  static bool _isNonTerritorialLocation(String value) {
+    final norm = value.trim().toLowerCase();
+    return norm.isEmpty ||
+        norm == 'all' ||
+        norm == 'all states' ||
+        norm == 'admin' ||
+        norm == 'superadmin' ||
+        norm == 'manager' ||
+        norm == 'ho' ||
+        norm == 'head office' ||
+        norm == 'corporate' ||
+        norm == 'none' ||
+        norm == 'n/a' ||
+        norm == '-';
+  }
+
   /// Load cached user session from SharedPreferences without blocking app launch.
   Future<RenomUser?> init() async {
     try {
@@ -172,9 +188,12 @@ class RenomAuthService {
         final fTeamType = fData['team_type']?.toString().trim() ?? '';
         final fName = fData['name']?.toString().trim() ?? '';
 
-        final resolvedState = (fState.isNotEmpty && fState.toLowerCase() != 'all')
-            ? fState
-            : cached.assignedState;
+        final resolvedState =
+            (fState.isNotEmpty && !_isNonTerritorialLocation(fState))
+                ? fState
+                : (_isNonTerritorialLocation(cached.assignedState)
+                    ? 'All'
+                    : cached.assignedState);
         final resolvedSite = fSite.isNotEmpty ? fSite : cached.assignedSite;
         final resolvedRole = fRole.isNotEmpty ? fRole : cached.role;
         final resolvedTeamType = fTeamType.isNotEmpty ? fTeamType : cached.teamType;
@@ -258,10 +277,13 @@ class RenomAuthService {
           .toString()
           .trim();
 
-      var assignedState = apiState.isNotEmpty
+      var assignedState = (apiState.isNotEmpty && !_isNonTerritorialLocation(apiState))
           ? apiState
-          : (locName.isNotEmpty ? locName : 'All');
-      var assignedSite = locName;
+          : ((locName.isNotEmpty && !_isNonTerritorialLocation(locName))
+              ? locName
+              : 'All');
+      var assignedSite =
+          _isNonTerritorialLocation(locName) ? '' : locName;
       var firestoreRole = '';
       var firestoreRoleDisplay = '';
       var firestoreTeamType = '';
@@ -284,7 +306,7 @@ class RenomAuthService {
         if (userSnap.docs.isNotEmpty) {
           final fData = userSnap.docs.first.data();
           final fState = fData['assigned_state']?.toString().trim() ?? '';
-          if (fState.isNotEmpty && fState.toLowerCase() != 'all') {
+          if (fState.isNotEmpty && !_isNonTerritorialLocation(fState)) {
             assignedState = fState;
           }
           final fSite = fData['assigned_site']?.toString().trim() ?? '';
@@ -301,7 +323,7 @@ class RenomAuthService {
         }
       } catch (_) {}
 
-      // Normalize role for RIQMA app, preserving OMS roles ('engineer', 'incharge')
+      // Normalize role for RIQMA app, preserving exact role when admin/superadmin/oms
       var normalizedRole = 'auditor';
       if (firestoreRole == 'engineer' ||
           firestoreRole == 'site_engineer' ||
@@ -313,12 +335,14 @@ class RenomAuthService {
           roleName == 'incharge' ||
           roleName == 'site_incharge') {
         normalizedRole = 'incharge';
-      } else if (firestoreRole == 'manager' ||
-          firestoreRole == 'admin' ||
-          firestoreRole == 'superadmin' ||
+      } else if (firestoreRole == 'superadmin' ||
+          firestoreRole == 'super_admin' ||
           roleName == 'superadmin' ||
-          roleName == 'admin' ||
-          roleName == 'manager') {
+          roleName == 'super_admin') {
+        normalizedRole = 'superadmin';
+      } else if (firestoreRole == 'admin' || roleName == 'admin') {
+        normalizedRole = 'admin';
+      } else if (firestoreRole == 'manager' || roleName == 'manager') {
         normalizedRole = 'manager';
       } else if (firestoreRole.isNotEmpty) {
         normalizedRole = firestoreRole;

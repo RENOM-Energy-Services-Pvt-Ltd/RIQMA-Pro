@@ -19,7 +19,7 @@ import '../tabs/oms_dashboard_tab.dart';
 import '../tabs/oms_nc_queue_tab.dart';
 import '../tabs/oms_qms_tools_tab.dart';
 import '../tabs/oms_score_tab.dart';
-import 'oms_nc_workspace_screen.dart';
+import 'oms_nc_main_categories_screen.dart';
 
 /// Main OMS team shell for Site Engineer (L1) and Site Incharge (L2).
 /// Matches RIQMA-Pro's DashboardScreen AppBar & FlipkartBottomNavBar design.
@@ -73,12 +73,14 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
 
   void _openTurbineNcs(List<OmsNcItem> items, String title) {
     if (items.isEmpty) return;
+    final first = items.first;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => OmsNcWorkspaceScreen(
-          items: items,
+        builder: (_) => OmsNcMainCategoriesScreen(
           userProfile: widget.userProfile,
-          titleOverride: title,
+          site: first.site,
+          turbine: first.turbine,
+          initialItems: items,
         ),
       ),
     );
@@ -180,30 +182,13 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
               ),
               const SizedBox(width: 10),
               Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      widget.userProfile.name,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      widget.userProfile.roleDisplay,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        color: isDark
-                            ? Colors.tealAccent.shade200
-                            : const Color(0xFF00796B),
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
+                child: Text(
+                  widget.userProfile.name,
+                  style: const TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
