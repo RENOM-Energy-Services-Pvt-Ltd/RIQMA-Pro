@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../screens/add_planning_screen.dart';
+import '../widgets/app_skeleton.dart';
 
 class PlanningTab extends StatefulWidget {
   final String? assignedState;
@@ -270,7 +271,7 @@ class _PlanningTabState extends State<PlanningTab> {
                   return Center(child: Text('Error: ${snapshot.error}'));
                 }
                 if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
+                  return AppSkeleton.list(context);
                 }
 
                 final docs = snapshot.data!.docs;

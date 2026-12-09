@@ -10,6 +10,7 @@ import '../../screens/settings_screen.dart';
 import '../../services/activity_log_service.dart';
 import '../../services/app_update_service.dart';
 import '../../services/renom_auth_service.dart';
+import '../../widgets/app_skeleton.dart';
 import '../../widgets/flipkart_bottom_nav_bar.dart';
 import '../../widgets/logout_confirmation_dialog.dart';
 import '../../widgets/update_dialog.dart';
@@ -39,11 +40,22 @@ class OmsDashboardScreen extends StatefulWidget {
 class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
   int _selectedIndex = 0;
   OmsQueueFilterRequest? _pendingFilterRequest;
+  late Stream<OmsNcFeedSnapshot> _ncFeedStream;
 
   @override
   void initState() {
     super.initState();
+    _ncFeedStream = OmsNcRepository.instance.watchNcFeed(widget.userProfile);
     _checkForStartupUpdate();
+  }
+
+  @override
+  void didUpdateWidget(covariant OmsDashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.userProfile.uid != widget.userProfile.uid ||
+        oldWidget.userProfile.assignedState != widget.userProfile.assignedState) {
+      _ncFeedStream = OmsNcRepository.instance.watchNcFeed(widget.userProfile);
+    }
   }
 
   Future<void> _checkForStartupUpdate() async {
@@ -127,6 +139,7 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
         );
       },
       child: Scaffold(
+        extendBody: true,
         appBar: AppBar(
           elevation: 0,
           backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.transparent,
@@ -214,7 +227,7 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
         body: _selectedIndex == 3
             ? const OmsQmsToolsTab()
             : StreamBuilder<OmsNcFeedSnapshot>(
-                stream: OmsNcRepository.instance.watchNcFeed(widget.userProfile),
+                stream: _ncFeedStream,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
                     return Center(
@@ -228,7 +241,11 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
                     );
                   }
                   if (!snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
+                    if (_selectedIndex == 1) return AppSkeleton.list(context);
+                    if (_selectedIndex == 2) {
+                      return AppSkeleton.analytics(context);
+                    }
+                    return AppSkeleton.dashboard(context);
                   }
 
                   final feed = snapshot.data!;

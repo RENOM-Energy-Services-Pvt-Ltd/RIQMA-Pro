@@ -5,6 +5,7 @@ import '../../core/auth/user_session_provider.dart';
 import '../../core/design/app_design_tokens.dart';
 import '../../core/design/clean_widgets.dart';
 import '../../screens/add_planning_screen.dart';
+import '../../widgets/app_skeleton.dart';
 import '../services/manager_planning_service.dart';
 
 /// Audit planning approval & schedule tab for Manager, Admin, and SuperAdmin roles.
@@ -58,7 +59,7 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
   @override
   Widget build(BuildContext context) {
     if (widget.isLoading && widget.plans.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return AppSkeleton.list(context);
     }
 
     final pendingPlans = widget.plans

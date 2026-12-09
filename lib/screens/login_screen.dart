@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -33,6 +34,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isButtonPressed = false;
   bool _isButtonHovered = false;
   String _appVersion = '';
+  String? _errorMessage;
 
   @override
   void initState() {
@@ -71,7 +73,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!kIsWeb) {
       try {
         final result = await InternetAddress.lookup('dns.google')
-            .timeout(const Duration(seconds: 3));
+            .timeout(const Duration(seconds: 2));
         if (result.isNotEmpty && result.first.rawAddress.isNotEmpty) {
           return true;
         }
@@ -84,7 +86,7 @@ class _LoginScreenState extends State<LoginScreen> {
             Uri.parse('https://dns.google/resolve?name=google.com'),
             headers: const {'Accept': 'application/dns-json'},
           )
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(seconds: 2));
       return response.statusCode >= 200 && response.statusCode < 500;
     } catch (_) {
       return false;
@@ -112,6 +114,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _showErrorSnackBar(String message) {
     if (!mounted) return;
+    setState(() {
+      _errorMessage = message;
+    });
     ScaffoldMessenger.of(context)
       ..removeCurrentSnackBar()
       ..showSnackBar(
@@ -121,6 +126,58 @@ class _LoginScreenState extends State<LoginScreen> {
           behavior: SnackBarBehavior.floating,
         ),
       );
+  }
+
+  /// Checks whether [username] or [email] exists in `users` when Firebase
+  /// returns `invalid-credential` (due to Email Enumeration Protection).
+  Future<bool?> _userExistsInDirectory({
+    required String username,
+    required String email,
+  }) async {
+    var signedInTempAnon = false;
+    try {
+      if (FirebaseAuth.instance.currentUser == null) {
+        await FirebaseAuth.instance
+            .signInAnonymously()
+            .timeout(const Duration(seconds: 2));
+        signedInTempAnon = true;
+      }
+
+      final db = FirebaseFirestore.instance;
+      final byEmail = await db
+          .collection('users')
+          .where('email', isEqualTo: email)
+          .limit(1)
+          .get()
+          .timeout(const Duration(seconds: 2));
+      if (byEmail.docs.isNotEmpty) return true;
+
+      final byEmpId = await db
+          .collection('users')
+          .where('employee_id', isEqualTo: username)
+          .limit(1)
+          .get()
+          .timeout(const Duration(seconds: 2));
+      if (byEmpId.docs.isNotEmpty) return true;
+
+      final byUsername = await db
+          .collection('users')
+          .where('username', isEqualTo: username)
+          .limit(1)
+          .get()
+          .timeout(const Duration(seconds: 2));
+      if (byUsername.docs.isNotEmpty) return true;
+
+      return false;
+    } catch (_) {
+      return null;
+    } finally {
+      if (signedInTempAnon) {
+        try {
+          await FirebaseAuth.instance.signOut();
+        } catch (_) {}
+      }
+    }
   }
 
   Future<void> _login() async {
@@ -136,6 +193,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() {
       _isLoading = true;
+      _errorMessage = null;
     });
 
     final hasInternet = await _hasInternetConnection();
@@ -244,7 +302,19 @@ class _LoginScreenState extends State<LoginScreen> {
         } else if (firebaseErr.code == 'wrong-password') {
           msg = _wrongPasswordMessage;
         } else if (firebaseErr.code == 'invalid-credential') {
-          msg = _wrongBothMessage;
+          final exists = await _userExistsInDirectory(
+            username: username,
+            email: _resolveEmail(username),
+          );
+          if (exists == true) {
+            msg = _wrongPasswordMessage;
+          } else if (exists == false) {
+            msg = password.length < 6
+                ? _wrongBothMessage
+                : _wrongUsernameMessage;
+          } else {
+            msg = _wrongBothMessage;
+          }
         } else if (firebaseErr.code == 'too-many-requests') {
           msg = 'Too many failed attempts. Please try again later.';
         } else if (firebaseErr.message != null &&
@@ -590,6 +660,11 @@ class _LoginScreenState extends State<LoginScreen> {
                                 TextField(
                                   controller: _usernameController,
                                   textInputAction: TextInputAction.next,
+                                  onChanged: (_) {
+                                    if (_errorMessage != null) {
+                                      setState(() => _errorMessage = null);
+                                    }
+                                  },
                                   decoration: _buildInputDecoration(
                                     label: 'Username',
                                     prefixIcon: Icons.person_outline,
@@ -601,6 +676,11 @@ class _LoginScreenState extends State<LoginScreen> {
                                   controller: _passwordController,
                                   obscureText: _isObscure,
                                   textInputAction: TextInputAction.done,
+                                  onChanged: (_) {
+                                    if (_errorMessage != null) {
+                                      setState(() => _errorMessage = null);
+                                    }
+                                  },
                                   onSubmitted: (_) => _isLoading ? null : _login(),
                                   decoration: _buildInputDecoration(
                                     label: 'Password',
@@ -647,7 +727,53 @@ class _LoginScreenState extends State<LoginScreen> {
                                     ),
                                   ),
                                 ),
-                                const SizedBox(height: 20),
+                                const SizedBox(height: 14),
+                                if (_errorMessage != null) ...[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 10,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? const Color(0xFFEF4444)
+                                              .withValues(alpha: 0.16)
+                                          : const Color(0xFFFEF2F2),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: isDark
+                                            ? const Color(0xFFEF4444)
+                                                .withValues(alpha: 0.45)
+                                            : const Color(0xFFFECACA),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.error_outline_rounded,
+                                          size: 18,
+                                          color: isDark
+                                              ? const Color(0xFFF87171)
+                                              : const Color(0xFFDC2626),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            _errorMessage!,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: isDark
+                                                  ? const Color(0xFFFCA5A5)
+                                                  : const Color(0xFFB91C1C),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                ],
                                 MouseRegion(
                                   onEnter: (_) => setState(() => _isButtonHovered = true),
                                   onExit: (_) => setState(() => _isButtonHovered = false),
@@ -703,21 +829,36 @@ class _LoginScreenState extends State<LoginScreen> {
                                           child: AnimatedSwitcher(
                                             duration: const Duration(milliseconds: 200),
                                             child: _isLoading
-                                                ? Container(
+                                                ? Row(
                                                     key: const ValueKey('loading'),
-                                                    height: 32,
-                                                    width: 32,
-                                                    padding: const EdgeInsets.all(3),
-                                                    decoration: const BoxDecoration(
-                                                      color: Colors.white,
-                                                      shape: BoxShape.circle,
-                                                    ),
-                                                    child: Lottie.asset(
-                                                      'assets/animations/loading.json',
-                                                      width: 26,
-                                                      height: 26,
-                                                      fit: BoxFit.contain,
-                                                    ),
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Container(
+                                                        height: 34,
+                                                        width: 34,
+                                                        padding: const EdgeInsets.all(3),
+                                                        decoration: const BoxDecoration(
+                                                          color: Colors.white,
+                                                          shape: BoxShape.circle,
+                                                        ),
+                                                        child: Lottie.asset(
+                                                          'assets/animations/loading.json',
+                                                          width: 28,
+                                                          height: 28,
+                                                          repeat: true,
+                                                          fit: BoxFit.contain,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 10),
+                                                      const Text(
+                                                        'Signing in...',
+                                                        style: TextStyle(
+                                                          fontSize: 15,
+                                                          fontWeight: FontWeight.w600,
+                                                          color: Colors.white,
+                                                        ),
+                                                      ),
+                                                    ],
                                                   )
                                                 : const Text(
                                                     'Login',

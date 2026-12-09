@@ -60,11 +60,10 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - Custom Lottie login loading animation, offline network check, and explicit auth validation messages
-            - Redesigned wind farm splash screen with direct logo placement, foundations, USS grid, trees, and huts
-            - Paired Overall and Workman quality scores across Home, Reviews, Analytics, and OMS Score screens
-            - Cleaner Manager workspace UI/UX and upgraded Logout confirmation dialog
-            - Checkpoint visibility enforcement and backend Unique NC/Audit ID sync
+            - Accurate login error detection (offline, wrong username, wrong password, both wrong) with inline error banner and visible Lottie loading state
+            - Performance fix eliminating Manager and OMS tab/search lag via stream caching and memoized analytics
+            - App-wide shimmer skeleton loading screens across Auditor, Manager, and OMS workspaces
+            - Liquid glossy semi-transparent bottom navigation bar with extendBody support
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

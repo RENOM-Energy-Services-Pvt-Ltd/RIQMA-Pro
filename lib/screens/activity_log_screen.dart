@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../core/design/app_design_tokens.dart';
+import '../widgets/app_skeleton.dart';
 
 /// Displays recent notifications & activity trail.
 /// In [isManagementMode], streams fleet-wide activity logs scoped by optional [assignedState].
@@ -77,7 +78,7 @@ class ActivityLogScreen extends StatelessWidget {
             return Center(child: Text('Error: ${snapshot.error}'));
           }
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
+            return AppSkeleton.list(context);
           }
 
           var docs = snapshot.data?.docs ?? [];

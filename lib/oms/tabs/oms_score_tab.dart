@@ -23,17 +23,39 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
   bool _currentFyOnly = true;
   String _selectedSite = 'All Sites';
 
-  @override
-  Widget build(BuildContext context) {
-    final sites = _collectSites(widget.feed);
-    if (_selectedSite != 'All Sites' && !sites.contains(_selectedSite)) {
+  OmsNcFeedSnapshot? _lastFeed;
+  bool? _lastFyOnly;
+  String? _lastSite;
+  late List<String> _cachedSites;
+  late OmsScoreSummary _cachedSummary;
+
+  void _refreshMemoized() {
+    if (identical(_lastFeed, widget.feed) &&
+        _lastFyOnly == _currentFyOnly &&
+        _lastSite == _selectedSite) {
+      return;
+    }
+
+    _cachedSites = _collectSites(widget.feed);
+    if (_selectedSite != 'All Sites' && !_cachedSites.contains(_selectedSite)) {
       _selectedSite = 'All Sites';
     }
 
-    final summary = widget.feed.computeScore(
+    _cachedSummary = widget.feed.computeScore(
       siteFilter: _selectedSite == 'All Sites' ? null : _selectedSite,
       currentFyOnly: _currentFyOnly,
     );
+
+    _lastFeed = widget.feed;
+    _lastFyOnly = _currentFyOnly;
+    _lastSite = _selectedSite;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _refreshMemoized();
+    final sites = _cachedSites;
+    final summary = _cachedSummary;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),

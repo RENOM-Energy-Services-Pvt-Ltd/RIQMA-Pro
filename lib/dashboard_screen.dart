@@ -20,6 +20,7 @@ import 'services/sync_service.dart';
 import 'tabs/audit_tab.dart';
 import 'tabs/home_tab.dart';
 import 'tabs/planning_tab.dart';
+import 'widgets/app_skeleton.dart';
 import 'widgets/flipkart_bottom_nav_bar.dart';
 import 'widgets/logout_confirmation_dialog.dart';
 import 'widgets/update_dialog.dart';
@@ -234,6 +235,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         );
       },
       child: Scaffold(
+      extendBody: true,
       appBar: AppBar(
         elevation: 0,
         backgroundColor: Theme.of(context).brightness == Brightness.dark
@@ -408,7 +410,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildBody() {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return AppSkeleton.dashboard(context);
     }
 
     switch (_selectedIndex) {

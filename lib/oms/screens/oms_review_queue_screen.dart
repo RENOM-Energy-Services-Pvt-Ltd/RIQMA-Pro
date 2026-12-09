@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../widgets/app_skeleton.dart';
 import '../models/oms_user_profile.dart';
 import '../services/oms_nc_repository.dart';
 import '../tabs/oms_dashboard_tab.dart';
@@ -26,11 +27,22 @@ class OmsReviewQueueScreen extends StatefulWidget {
 class _OmsReviewQueueScreenState extends State<OmsReviewQueueScreen> {
   late int _selectedTab;
   OmsQueueFilterRequest? _pendingFilterRequest;
+  late Stream<OmsNcFeedSnapshot> _ncFeedStream;
 
   @override
   void initState() {
     super.initState();
     _selectedTab = widget.initialTabIndex;
+    _ncFeedStream = OmsNcRepository.instance.watchNcFeed(widget.userProfile);
+  }
+
+  @override
+  void didUpdateWidget(covariant OmsReviewQueueScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.userProfile.uid != widget.userProfile.uid ||
+        oldWidget.userProfile.assignedState != widget.userProfile.assignedState) {
+      _ncFeedStream = OmsNcRepository.instance.watchNcFeed(widget.userProfile);
+    }
   }
 
   @override
@@ -86,7 +98,7 @@ class _OmsReviewQueueScreenState extends State<OmsReviewQueueScreen> {
               : null,
         ),
         body: StreamBuilder<OmsNcFeedSnapshot>(
-          stream: OmsNcRepository.instance.watchNcFeed(widget.userProfile),
+          stream: _ncFeedStream,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return Center(
@@ -97,7 +109,7 @@ class _OmsReviewQueueScreenState extends State<OmsReviewQueueScreen> {
               );
             }
             if (!snapshot.hasData) {
-              return const Center(child: CircularProgressIndicator());
+              return AppSkeleton.list(context);
             }
 
             final feed = snapshot.data!;

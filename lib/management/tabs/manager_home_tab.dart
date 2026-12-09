@@ -7,6 +7,7 @@ import '../../core/design/clean_widgets.dart';
 import '../../oms/models/oms_user_profile.dart';
 import '../../oms/screens/oms_review_queue_screen.dart';
 import '../../oms/services/oms_nc_repository.dart';
+import '../../widgets/app_skeleton.dart';
 import '../screens/manager_audit_review_screen.dart';
 import '../services/manager_analytics_service.dart';
 import '../services/manager_audit_service.dart';
@@ -23,6 +24,9 @@ class ManagerHomeTab extends StatelessWidget {
 
   /// Live list of accessible plans.
   final List<PlanItem> plans;
+
+  /// Precomputed executive overview report from parent shell.
+  final ManagementAnalyticsReport? report;
 
   /// Whether streams are still loading initial snapshots.
   final bool isLoading;
@@ -41,24 +45,26 @@ class ManagerHomeTab extends StatelessWidget {
     required this.isLoading,
     required this.onOpenPendingReviews,
     required this.onOpenPendingPlans,
+    this.report,
     super.key,
   });
 
   @override
   Widget build(BuildContext context) {
     if (isLoading && audits.isEmpty && plans.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return AppSkeleton.dashboard(context);
     }
 
     final currentFy = ManagerMisSyncService.getFinancialYearLabel(DateTime.now());
-    final report = ManagerAnalyticsService.compute(
-      plans: plans,
-      audits: audits,
-      filter: AnalyticsFilter(
-        financialYear: currentFy,
-        period: AnalyticsPeriod.ytd,
-      ),
-    );
+    final effectiveReport = report ??
+        ManagerAnalyticsService.compute(
+          plans: plans,
+          audits: audits,
+          filter: AnalyticsFilter(
+            financialYear: currentFy,
+            period: AnalyticsPeriod.ytd,
+          ),
+        );
 
     final pendingAudits = audits
         .where((a) => a.bucket == AuditReviewBucket.pendingReview)
@@ -135,14 +141,14 @@ class ManagerHomeTab extends StatelessWidget {
               Expanded(
                 child: CleanMetricCard(
                   label: 'Planned',
-                  value: '${report.totalPlanned}',
+                  value: '${effectiveReport.totalPlanned}',
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: CleanMetricCard(
                   label: 'Approved',
-                  value: '${report.totalApprovedAudits}',
+                  value: '${effectiveReport.totalApprovedAudits}',
                   accentColor: AppDesignTokens.badgeColors(
                     context,
                     CleanBadgeTone.approved,
@@ -153,7 +159,7 @@ class ManagerHomeTab extends StatelessWidget {
               Expanded(
                 child: CleanMetricCard(
                   label: 'Completion',
-                  value: '${report.completionRatePct}%',
+                  value: '${effectiveReport.completionRatePct}%',
                 ),
               ),
             ],
@@ -166,8 +172,8 @@ class ManagerHomeTab extends StatelessWidget {
               Expanded(
                 child: CleanMetricCard(
                   label: 'Overall Score',
-                  value: '${report.avgOverallScore}/15',
-                  subtext: '${report.avgCompliancePct}% compliance',
+                  value: '${effectiveReport.avgOverallScore}/15',
+                  subtext: '${effectiveReport.avgCompliancePct}% compliance',
                   accentColor: AppDesignTokens.badgeColors(
                     context,
                     CleanBadgeTone.approved,
@@ -178,8 +184,8 @@ class ManagerHomeTab extends StatelessWidget {
               Expanded(
                 child: CleanMetricCard(
                   label: 'Workman Score',
-                  value: '${report.avgWorkmanScore}/15',
-                  subtext: '${report.avgWorkmanCompliancePct}% compliance',
+                  value: '${effectiveReport.avgWorkmanScore}/15',
+                  subtext: '${effectiveReport.avgWorkmanCompliancePct}% compliance',
                   accentColor: AppDesignTokens.badgeColors(
                     context,
                     CleanBadgeTone.info,
@@ -210,13 +216,13 @@ class ManagerHomeTab extends StatelessWidget {
           // Top Sites Snapshot
           CleanSectionHeader(
             title: 'Site Completion',
-            trailingText: '${report.siteRankings.length} Sites',
+            trailingText: '${effectiveReport.siteRankings.length} Sites',
           ),
           const SizedBox(height: 10),
-          if (report.siteRankings.isEmpty)
+          if (effectiveReport.siteRankings.isEmpty)
             const CleanEmptyState(title: 'No site plans yet')
           else
-            ...report.siteRankings.take(5).map((site) {
+            ...effectiveReport.siteRankings.take(5).map((site) {
               return _buildSiteProgressCard(context, site);
             }),
         ],
@@ -385,20 +391,57 @@ class ManagerHomeTab extends StatelessWidget {
   }
 
   Widget _buildNcApprovalStrip(BuildContext context) {
-    final profile = OmsUserProfile(
-      uid: session.actorId,
-      name: session.name,
-      email: session.email,
-      employeeId: session.username,
-      role: OmsUserRole.manager,
-      roleDisplay: session.roleLabel,
-      teamType: 'management',
-      assignedState: session.assignedState ?? '',
-      assignedSites: session.assignedSites,
-    );
+    return _NcApprovalStrip(session: session);
+  }
+}
 
+class _NcApprovalStrip extends StatefulWidget {
+  final UserSession session;
+
+  const _NcApprovalStrip({required this.session});
+
+  @override
+  State<_NcApprovalStrip> createState() => _NcApprovalStripState();
+}
+
+class _NcApprovalStripState extends State<_NcApprovalStrip> {
+  late OmsUserProfile _profile;
+  late Stream<int> _countStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _initStream();
+  }
+
+  @override
+  void didUpdateWidget(covariant _NcApprovalStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session.actorId != widget.session.actorId ||
+        oldWidget.session.assignedState != widget.session.assignedState) {
+      _initStream();
+    }
+  }
+
+  void _initStream() {
+    _profile = OmsUserProfile(
+      uid: widget.session.actorId,
+      name: widget.session.name,
+      email: widget.session.email,
+      employeeId: widget.session.username,
+      role: OmsUserRole.manager,
+      roleDisplay: widget.session.roleLabel,
+      teamType: 'management',
+      assignedState: widget.session.assignedState ?? '',
+      assignedSites: widget.session.assignedSites,
+    );
+    _countStream = OmsNcRepository.instance.watchPendingActionCount(_profile);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return StreamBuilder<int>(
-      stream: OmsNcRepository.instance.watchPendingActionCount(profile),
+      stream: _countStream,
       builder: (context, snapshot) {
         final count = snapshot.data ?? 0;
         if (count <= 0) return const SizedBox.shrink();
@@ -414,7 +457,7 @@ class ManagerHomeTab extends StatelessWidget {
               Navigator.push(
                 context,
                 MaterialPageRoute<void>(
-                  builder: (_) => OmsReviewQueueScreen(userProfile: profile),
+                  builder: (_) => OmsReviewQueueScreen(userProfile: _profile),
                 ),
               );
             },

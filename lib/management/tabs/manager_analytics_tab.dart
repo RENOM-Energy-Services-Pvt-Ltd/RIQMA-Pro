@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/auth/user_session_provider.dart';
 import '../../core/design/app_design_tokens.dart';
 import '../../core/design/clean_widgets.dart';
+import '../../widgets/app_skeleton.dart';
 import '../services/manager_analytics_service.dart';
 import '../services/manager_audit_service.dart';
 import '../services/manager_mis_sync_service.dart';
@@ -43,33 +44,50 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
   String? _selectedState;
   String? _selectedSite;
 
+  List<AuditSubmissionItem>? _lastAudits;
+  List<PlanItem>? _lastPlans;
+  String? _lastFy;
+  AnalyticsPeriod? _lastPeriod;
+  String? _lastState;
+  String? _lastSite;
+
+  late List<String> _cachedFyOptions;
+  late List<String> _cachedStates;
+  late List<String> _cachedSites;
+  late ManagementAnalyticsReport _cachedReport;
+
   @override
   void initState() {
     super.initState();
     _selectedFy = ManagerMisSyncService.getFinancialYearLabel(DateTime.now());
+    _refreshMemoized();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (widget.isLoading && widget.audits.isEmpty && widget.plans.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+  void _refreshMemoized() {
+    if (identical(_lastAudits, widget.audits) &&
+        identical(_lastPlans, widget.plans) &&
+        _lastFy == _selectedFy &&
+        _lastPeriod == _selectedPeriod &&
+        _lastState == _selectedState &&
+        _lastSite == _selectedSite) {
+      return;
     }
 
-    final fyOptions = ManagerAnalyticsService.availableFinancialYears(
+    _cachedFyOptions = ManagerAnalyticsService.availableFinancialYears(
       widget.plans,
       widget.audits,
     );
-    if (!fyOptions.contains(_selectedFy) && fyOptions.isNotEmpty) {
-      _selectedFy = fyOptions.first;
+    if (!_cachedFyOptions.contains(_selectedFy) && _cachedFyOptions.isNotEmpty) {
+      _selectedFy = _cachedFyOptions.first;
     }
 
-    final states = <String>{
+    _cachedStates = <String>{
       ...widget.plans.map((p) => p.state),
       ...widget.audits.map((a) => a.state),
     }.where((s) => s.isNotEmpty).toList()
       ..sort();
 
-    final sites = <String>{
+    _cachedSites = <String>{
       ...widget.plans
           .where((p) => _selectedState == null || p.state == _selectedState)
           .map((p) => p.siteName),
@@ -79,7 +97,7 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
     }.where((s) => s.isNotEmpty).toList()
       ..sort();
 
-    final report = ManagerAnalyticsService.compute(
+    _cachedReport = ManagerAnalyticsService.compute(
       plans: widget.plans,
       audits: widget.audits,
       filter: AnalyticsFilter(
@@ -89,6 +107,26 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
         site: _selectedSite,
       ),
     );
+
+    _lastAudits = widget.audits;
+    _lastPlans = widget.plans;
+    _lastFy = _selectedFy;
+    _lastPeriod = _selectedPeriod;
+    _lastState = _selectedState;
+    _lastSite = _selectedSite;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.isLoading && widget.audits.isEmpty && widget.plans.isEmpty) {
+      return AppSkeleton.analytics(context);
+    }
+
+    _refreshMemoized();
+    final fyOptions = _cachedFyOptions;
+    final states = _cachedStates;
+    final sites = _cachedSites;
+    final report = _cachedReport;
 
     return Container(
       color: AppDesignTokens.canvas(context),

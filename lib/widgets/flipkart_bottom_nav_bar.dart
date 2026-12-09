@@ -222,23 +222,23 @@ class _FlipkartBottomNavBarState extends State<FlipkartBottomNavBar>
 
     final glassColors = widget.backgroundColor != null
         ? [
-            widget.backgroundColor!.withValues(alpha: isDark ? 0.72 : 0.72),
-            widget.backgroundColor!.withValues(alpha: isDark ? 0.82 : 0.48),
+            widget.backgroundColor!.withValues(alpha: isDark ? 0.56 : 0.48),
+            widget.backgroundColor!.withValues(alpha: isDark ? 0.40 : 0.24),
           ]
         : (isDark
             ? [
-                const Color(0xFF22262F).withValues(alpha: 0.72),
-                const Color(0xFF14171E).withValues(alpha: 0.82),
+                const Color(0xFF252B38).withValues(alpha: 0.58),
+                const Color(0xFF121620).withValues(alpha: 0.44),
               ]
             : [
-                Colors.white.withValues(alpha: 0.72),
-                Colors.white.withValues(alpha: 0.48),
+                Colors.white.withValues(alpha: 0.54),
+                Colors.white.withValues(alpha: 0.26),
               ]);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 1. Frosted Glass Floating Dock
+        // 1. Liquid Glossy Glass Floating Dock
         LayoutBuilder(
           builder: (context, constraints) {
             final totalWidth = constraints.maxWidth;
@@ -251,7 +251,7 @@ class _FlipkartBottomNavBarState extends State<FlipkartBottomNavBar>
             final indicatorHeight = widget.height - 10.0;
 
             // Fluid sinusoidal elastic stretch between tabs
-            final fractionalDistance = (_currentProgress % 1.0);
+            final fractionalDistance = _currentProgress % 1.0;
             final stretchFactor = math.sin(fractionalDistance * math.pi).abs();
             final dynamicStretch = stretchFactor * 14.0;
             final indicatorWidth = baseIndicatorWidth + dynamicStretch;
@@ -270,55 +270,65 @@ class _FlipkartBottomNavBarState extends State<FlipkartBottomNavBar>
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(widget.height / 2),
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+                  filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                   child: Container(
                     height: widget.height,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(widget.height / 2),
                       gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
                         colors: glassColors,
                       ),
                       border: Border.all(
                         color: isDark
-                            ? Colors.white.withValues(alpha: 0.20)
-                            : Colors.white.withValues(alpha: 0.85),
-                        width: 1.2,
+                            ? Colors.white.withValues(alpha: 0.24)
+                            : Colors.white.withValues(alpha: 0.78),
+                        width: 1.3,
                       ),
                       boxShadow: [
                         BoxShadow(
                           color: isDark
-                              ? const Color(0x66000000)
-                              : const Color(0x18000000),
-                          blurRadius: 28,
+                              ? const Color(0x55000000)
+                              : const Color(0x160F172A),
+                          blurRadius: 24,
                           offset: const Offset(0, 10),
-                          spreadRadius: 0,
-                        ),
-                        BoxShadow(
-                          color: isDark
-                              ? const Color(0x33000000)
-                              : const Color(0x0A000000),
-                          blurRadius: 10,
-                          offset: const Offset(0, 2),
                         ),
                       ],
                     ),
                     child: Stack(
                       alignment: Alignment.centerLeft,
                       children: [
+                        // Glossy diagonal liquid sheen across the dock
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.white.withValues(alpha: isDark ? 0.14 : 0.36),
+                                    Colors.white.withValues(alpha: 0.0),
+                                  ],
+                                  stops: const [0.0, 0.45],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                         // Subtle top rim specular highlight
                         Positioned(
                           top: 1,
-                          left: 20,
-                          right: 20,
-                          height: 1.0,
+                          left: 22,
+                          right: 22,
+                          height: 1.2,
                           child: Container(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
                                 colors: [
                                   Colors.white.withValues(alpha: 0.0),
-                                  Colors.white.withValues(alpha: isDark ? 0.30 : 0.70),
+                                  Colors.white.withValues(alpha: isDark ? 0.42 : 0.85),
                                   Colors.white.withValues(alpha: 0.0),
                                 ],
                               ),

@@ -13,10 +13,13 @@ import '../../screens/settings_screen.dart';
 import '../../services/activity_log_service.dart';
 import '../../services/app_update_service.dart';
 import '../../services/renom_auth_service.dart';
+import '../../widgets/app_skeleton.dart';
 import '../../widgets/flipkart_bottom_nav_bar.dart';
 import '../../widgets/logout_confirmation_dialog.dart';
 import '../../widgets/update_dialog.dart';
+import 'services/manager_analytics_service.dart';
 import 'services/manager_audit_service.dart';
+import 'services/manager_mis_sync_service.dart';
 import 'services/manager_planning_service.dart';
 import 'tabs/manager_analytics_tab.dart';
 import 'tabs/manager_home_tab.dart';
@@ -43,9 +46,22 @@ class _ManagementShellState extends State<ManagementShell> {
 
   List<AuditSubmissionItem> _audits = <AuditSubmissionItem>[];
   List<PlanItem> _plans = <PlanItem>[];
+  ManagementAnalyticsReport? _cachedReport;
   bool _auditsLoading = true;
   bool _plansLoading = true;
   String? _subscribedState;
+
+  void _recomputeReport() {
+    final currentFy = ManagerMisSyncService.getFinancialYearLabel(DateTime.now());
+    _cachedReport = ManagerAnalyticsService.compute(
+      plans: _plans,
+      audits: _audits,
+      filter: AnalyticsFilter(
+        financialYear: currentFy,
+        period: AnalyticsPeriod.ytd,
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -76,6 +92,7 @@ class _ManagementShellState extends State<ManagementShell> {
         setState(() {
           _audits = items;
           _auditsLoading = false;
+          _recomputeReport();
         });
       },
       onError: (Object err) {
@@ -92,6 +109,7 @@ class _ManagementShellState extends State<ManagementShell> {
         setState(() {
           _plans = items;
           _plansLoading = false;
+          _recomputeReport();
         });
       },
       onError: (Object err) {
@@ -153,8 +171,8 @@ class _ManagementShellState extends State<ManagementShell> {
   Widget build(BuildContext context) {
     final session = context.watch<UserSessionProvider>().session;
     if (session == null) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+      return Scaffold(
+        body: Builder(builder: (ctx) => AppSkeleton.dashboard(ctx)),
       );
     }
 
@@ -260,6 +278,7 @@ class _ManagementShellState extends State<ManagementShell> {
               session: session,
               audits: _audits,
               plans: _plans,
+              report: _cachedReport,
               isLoading: isLoading,
               onOpenPendingReviews: () {
                 setState(() {

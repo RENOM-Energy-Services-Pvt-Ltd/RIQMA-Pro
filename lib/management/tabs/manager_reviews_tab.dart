@@ -8,6 +8,7 @@ import '../../oms/models/oms_nc_item.dart';
 import '../../oms/models/oms_user_profile.dart';
 import '../../oms/services/oms_nc_repository.dart';
 import '../../oms/tabs/oms_nc_queue_tab.dart';
+import '../../widgets/app_skeleton.dart';
 import '../screens/manager_audit_review_screen.dart';
 import '../services/manager_audit_service.dart';
 
@@ -50,18 +51,38 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
   String? _selectedSite;
   String? _selectedModel;
   String? _selectedAuditor;
+  late OmsUserProfile _omsProfile;
+  late Stream<OmsNcFeedSnapshot> _ncFeedStream;
 
-  OmsUserProfile get _managerOmsProfile => OmsUserProfile(
-        uid: widget.session.actorId,
-        name: widget.session.name,
-        email: widget.session.email,
-        employeeId: widget.session.username,
-        role: OmsUserRole.manager,
-        roleDisplay: widget.session.roleLabel,
-        teamType: 'management',
-        assignedState: widget.session.assignedState ?? '',
-        assignedSites: widget.session.assignedSites,
-      );
+  @override
+  void initState() {
+    super.initState();
+    _initNcFeed();
+  }
+
+  @override
+  void didUpdateWidget(covariant ManagerReviewsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session.actorId != widget.session.actorId ||
+        oldWidget.session.assignedState != widget.session.assignedState) {
+      _initNcFeed();
+    }
+  }
+
+  void _initNcFeed() {
+    _omsProfile = OmsUserProfile(
+      uid: widget.session.actorId,
+      name: widget.session.name,
+      email: widget.session.email,
+      employeeId: widget.session.username,
+      role: OmsUserRole.manager,
+      roleDisplay: widget.session.roleLabel,
+      teamType: 'management',
+      assignedState: widget.session.assignedState ?? '',
+      assignedSites: widget.session.assignedSites,
+    );
+    _ncFeedStream = OmsNcRepository.instance.watchNcFeed(_omsProfile);
+  }
 
   @override
   void dispose() {
@@ -151,9 +172,9 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
 
   @override
   Widget build(BuildContext context) {
-    final profile = _managerOmsProfile;
+    final profile = _omsProfile;
     return StreamBuilder<OmsNcFeedSnapshot>(
-      stream: OmsNcRepository.instance.watchNcFeed(profile),
+      stream: _ncFeedStream,
       builder: (context, ncSnap) {
         final ncFeed = ncSnap.data;
         final ncPendingCount = ncFeed == null
@@ -182,7 +203,7 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
                           ),
                         )
                       : ncFeed == null
-                          ? const Center(child: CircularProgressIndicator())
+                          ? AppSkeleton.list(context)
                           : OmsNcQueueTab(
                               userProfile: profile,
                               feed: ncFeed,
@@ -200,7 +221,7 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
 
   Widget _buildAuditReviewsBody(BuildContext context, int ncPendingCount) {
     if (widget.isLoading && widget.audits.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return AppSkeleton.list(context);
     }
 
     final pendingCount = widget.audits
