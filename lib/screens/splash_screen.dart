@@ -32,7 +32,7 @@ class _WindFarmSplashState extends State<WindFarmSplash>
 
     _entranceController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1600),
+      duration: const Duration(milliseconds: 900),
     )..forward();
 
     _spinController = AnimationController(
@@ -55,7 +55,7 @@ class _WindFarmSplashState extends State<WindFarmSplash>
 
   Future<void> _handleStartup() async {
     final minDurationFuture =
-        Future<void>.delayed(const Duration(milliseconds: 3500));
+        Future<void>.delayed(const Duration(milliseconds: 900));
 
     final initFuture = widget.initializationFuture ?? Future.value();
     final safeInitFuture = initFuture
@@ -90,6 +90,7 @@ class _WindFarmSplashState extends State<WindFarmSplash>
     required double bottom,
     required double height,
     required double phaseOffset,
+    double speedFactor = 1.0,
     required Interval riseInterval,
     double towerOpacity = 1.0,
     bool detailed = true,
@@ -108,6 +109,7 @@ class _WindFarmSplashState extends State<WindFarmSplash>
           height: height,
           spinController: _spinController,
           phaseOffset: phaseOffset,
+          speedFactor: speedFactor,
           towerOpacity: towerOpacity,
           detailed: detailed,
           showFoundation: showFoundation,
@@ -205,27 +207,30 @@ class _WindFarmSplashState extends State<WindFarmSplash>
               bottom: hillHeight * 0.74,
               height: farTurbineHeight * 0.96,
               phaseOffset: 0.12,
+              speedFactor: 0.58,
               towerOpacity: 0.56,
               detailed: false,
-              riseInterval: const Interval(0.18, 0.88, curve: Curves.easeOutBack),
+              riseInterval: const Interval(0.18, 0.88, curve: Curves.easeOutCubic),
             ),
             _buildTurbineAt(
               left: size.width * 0.36,
               bottom: hillHeight * 0.79,
               height: farTurbineHeight * 0.86,
               phaseOffset: 0.52,
+              speedFactor: 0.52,
               towerOpacity: 0.50,
               detailed: false,
-              riseInterval: const Interval(0.24, 0.92, curve: Curves.easeOutBack),
+              riseInterval: const Interval(0.24, 0.92, curve: Curves.easeOutCubic),
             ),
             _buildTurbineAt(
               left: size.width * 0.72,
               bottom: hillHeight * 0.76,
               height: farTurbineHeight * 0.94,
               phaseOffset: 0.81,
+              speedFactor: 0.62,
               towerOpacity: 0.55,
               detailed: false,
-              riseInterval: const Interval(0.28, 0.96, curve: Curves.easeOutBack),
+              riseInterval: const Interval(0.28, 0.96, curve: Curves.easeOutCubic),
             ),
 
             // 6. Mid-Distance Rolling Hill
@@ -248,18 +253,20 @@ class _WindFarmSplashState extends State<WindFarmSplash>
               bottom: hillHeight * 0.50,
               height: midTurbineHeight,
               phaseOffset: 0.34,
+              speedFactor: 0.76,
               towerOpacity: 0.88,
               detailed: true,
-              riseInterval: const Interval(0.10, 0.84, curve: Curves.easeOutBack),
+              riseInterval: const Interval(0.10, 0.84, curve: Curves.easeOutCubic),
             ),
             _buildTurbineAt(
               left: size.width * 0.84,
               bottom: hillHeight * 0.52,
               height: midTurbineHeight * 0.92,
               phaseOffset: 0.67,
+              speedFactor: 0.70,
               towerOpacity: 0.86,
               detailed: true,
-              riseInterval: const Interval(0.14, 0.90, curve: Curves.easeOutBack),
+              riseInterval: const Interval(0.14, 0.90, curve: Curves.easeOutCubic),
             ),
 
             // 8. Foreground Meadow, Gravel Road, USS Grid & Substation
@@ -284,7 +291,7 @@ class _WindFarmSplashState extends State<WindFarmSplash>
               phaseOffset: 0.0,
               towerOpacity: 1.0,
               detailed: true,
-              riseInterval: const Interval(0.0, 0.78, curve: Curves.easeOutBack),
+              riseInterval: const Interval(0.0, 0.78, curve: Curves.easeOutCubic),
             ),
 
             // 10. Foreground Ground Level: Realistic Trees & Human Jhopdi
@@ -382,6 +389,7 @@ class _ModernTurbineWidget extends StatelessWidget {
   final double height;
   final AnimationController spinController;
   final double phaseOffset;
+  final double speedFactor;
   final double towerOpacity;
   final bool detailed;
   final bool showFoundation;
@@ -390,6 +398,7 @@ class _ModernTurbineWidget extends StatelessWidget {
     required this.height,
     required this.spinController,
     this.phaseOffset = 0.0,
+    this.speedFactor = 1.0,
     this.towerOpacity = 1.0,
     this.detailed = true,
     this.showFoundation = true,
@@ -446,7 +455,7 @@ class _ModernTurbineWidget extends StatelessWidget {
                   animation: spinController,
                   builder: (context, _) {
                     final angle =
-                        ((spinController.value + phaseOffset) % 1.0) *
+                        ((spinController.value * speedFactor + phaseOffset) % 1.0) *
                             2 *
                             math.pi;
                     return Transform.rotate(

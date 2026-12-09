@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -67,30 +66,6 @@ class _LoginScreenState extends State<LoginScreen> {
   String _resolveEmail(String usernameOrEmail) {
     final trimmed = usernameOrEmail.trim();
     return trimmed.contains('@') ? trimmed : '$trimmed@renom.com';
-  }
-
-  Future<bool> _hasInternetConnection() async {
-    if (!kIsWeb) {
-      try {
-        final result = await InternetAddress.lookup('dns.google')
-            .timeout(const Duration(seconds: 2));
-        if (result.isNotEmpty && result.first.rawAddress.isNotEmpty) {
-          return true;
-        }
-      } catch (_) {}
-    }
-
-    try {
-      final response = await http
-          .get(
-            Uri.parse('https://dns.google/resolve?name=google.com'),
-            headers: const {'Accept': 'application/dns-json'},
-          )
-          .timeout(const Duration(seconds: 2));
-      return response.statusCode >= 200 && response.statusCode < 500;
-    } catch (_) {
-      return false;
-    }
   }
 
   bool _isNetworkError(Object error) {
@@ -196,17 +171,6 @@ class _LoginScreenState extends State<LoginScreen> {
       _errorMessage = null;
     });
 
-    final hasInternet = await _hasInternetConnection();
-    if (!hasInternet) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-        _showErrorSnackBar(_noInternetMessage);
-      }
-      return;
-    }
-
     sessionProvider.beginLoginAttempt();
 
     try {
@@ -216,30 +180,29 @@ class _LoginScreenState extends State<LoginScreen> {
       await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: email,
         password: password,
-      );
+      ).timeout(const Duration(seconds: 15));
 
-      // Attempt Renom portal sync if available
-      try {
-        await RenomAuthService.instance.login(
-          username: username,
-          password: password,
-        );
-      } catch (_) {
-        // Optional portal sync
-      }
+      // Portal sync is optional; don't block Firebase sign-in on another server.
+      unawaited(() async {
+        try {
+          await RenomAuthService.instance
+              .login(username: username, password: password)
+              .timeout(const Duration(seconds: 8));
+        } catch (_) {}
+      }());
 
       // Resolve role & automatically route to role workspace
       final session = await sessionProvider.resolveAndLoadSession();
 
       // Log successful login
-      await ActivityLogService.instance.logActivity(
+      unawaited(ActivityLogService.instance.logActivity(
         actionType: 'LOGIN',
         description: 'User $username (${session?.roleLabel ?? 'AUDITOR'}) logged in',
         metadata: {
           'loginMethod': 'email',
           'workspaceMode': session?.workspaceMode.name ?? 'auditor',
         },
-      );
+      ));
     } on UnauthorizedWorkspaceException catch (authzErr) {
       await RenomAuthService.instance.logout();
       try {
@@ -255,15 +218,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
       // 2. Fallback to Renom Server Portal Authentication
       var renomSuccess = false;
-      Object? renomError;
       try {
         final user = await RenomAuthService.instance.login(
           username: username,
           password: password,
-        );
+        ).timeout(const Duration(seconds: 10));
         final session = await sessionProvider.resolveAndLoadSession();
         renomSuccess = true;
-        await ActivityLogService.instance.logActivity(
+        unawaited(ActivityLogService.instance.logActivity(
           actionType: 'LOGIN',
           description: 'User ${user.username} (${session?.roleLabel ?? user.role}) logged in via Renom Server',
           metadata: {
@@ -271,7 +233,7 @@ class _LoginScreenState extends State<LoginScreen> {
             'empCode': user.empCode,
             'workspaceMode': session?.workspaceMode.name ?? 'auditor',
           },
-        );
+        ));
       } on UnauthorizedWorkspaceException catch (authzErr) {
         await RenomAuthService.instance.logout();
         try {
@@ -280,19 +242,9 @@ class _LoginScreenState extends State<LoginScreen> {
         await sessionProvider.clearSession();
         _showErrorSnackBar(authzErr.message);
         return;
-      } catch (e) {
-        renomError = e;
-      }
+      } catch (_) {}
 
       if (!renomSuccess && mounted) {
-        if (renomError != null && _isNetworkError(renomError)) {
-          final stillOnline = await _hasInternetConnection();
-          if (!stillOnline) {
-            _showErrorSnackBar(_noInternetMessage);
-            return;
-          }
-        }
-
         var msg = _wrongBothMessage;
         if (firebaseErr.code == 'user-not-found' ||
             firebaseErr.code == 'invalid-email') {

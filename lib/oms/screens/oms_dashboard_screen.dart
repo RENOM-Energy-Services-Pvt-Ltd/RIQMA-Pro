@@ -17,6 +17,7 @@ import '../../widgets/update_dialog.dart';
 import '../models/oms_nc_item.dart';
 import '../models/oms_user_profile.dart';
 import '../services/oms_nc_repository.dart';
+import '../widgets/oms_page_route.dart';
 import '../tabs/oms_dashboard_tab.dart';
 import '../tabs/oms_nc_queue_tab.dart';
 import '../tabs/oms_qms_tools_tab.dart';
@@ -72,6 +73,7 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
   }
 
   void _onItemTapped(int index) {
+    if (index == _selectedIndex) return;
     setState(() {
       _selectedIndex = index;
     });
@@ -88,7 +90,7 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
     if (items.isEmpty) return;
     final first = items.first;
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      OmsPageRoute<void>(
         builder: (_) => OmsNcMainCategoriesScreen(
           userProfile: widget.userProfile,
           site: first.site,

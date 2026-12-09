@@ -246,7 +246,7 @@ class RenomAuthService {
         'username': username.trim(),
         'password': password.trim(),
       }),
-    );
+    ).timeout(const Duration(seconds: 8));
 
     if (response.statusCode == 200) {
       final data =
@@ -295,13 +295,15 @@ class RenomAuthService {
             .collection('users')
             .where('email', isEqualTo: email)
             .limit(1)
-            .get();
+            .get()
+            .timeout(const Duration(seconds: 4));
         if (userSnap.docs.isEmpty && empCode.isNotEmpty) {
           userSnap = await FirebaseFirestore.instance
               .collection('users')
               .where('employee_id', isEqualTo: empCode)
               .limit(1)
-              .get();
+              .get()
+              .timeout(const Duration(seconds: 4));
         }
         if (userSnap.docs.isNotEmpty) {
           final fData = userSnap.docs.first.data();

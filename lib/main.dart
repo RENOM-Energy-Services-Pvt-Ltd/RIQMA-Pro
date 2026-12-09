@@ -97,14 +97,6 @@ class MyApp extends StatelessWidget {
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>();
 
-  Future<void> _initAppServices() async {
-    // Parallelize initialization where possible
-    await Future.wait([
-      ActivityLogService.instance.init(),
-      NotificationService.instance.init(),
-    ]);
-  }
-
   @override
   Widget build(BuildContext context) {
     final themeProvider = context.watch<ThemeProvider>();
@@ -166,8 +158,11 @@ class MyApp extends StatelessWidget {
       ),
       // Show Splash Screen first, then transition to AuthWrapper
       home: WindFarmSplash(
-        initializationFuture: _initAppServices(),
         onComplete: () {
+          unawaited(ActivityLogService.instance.init());
+          unawaited(NotificationService.instance.init().catchError((Object error) {
+            debugPrint('NotificationService: Startup initialization failed: $error');
+          }));
           // Navigate to Auth Wrapper using replacement to remove Splash from stack
           final navState = MyApp.navigatorKey.currentState;
           if (navState != null) {

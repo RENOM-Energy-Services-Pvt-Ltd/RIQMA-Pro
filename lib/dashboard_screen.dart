@@ -34,6 +34,7 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   int _selectedIndex = 0;
+  final Set<int> _visitedTabIndices = <int>{0};
   String? _assignedState;
   String? _userName;
   String? _userRole;
@@ -179,8 +180,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
 
   void _onItemTapped(int index) {
+    if (index == _selectedIndex) return;
     setState(() {
       _selectedIndex = index;
+      _visitedTabIndices.add(index);
     });
   }
 
@@ -413,17 +416,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return AppSkeleton.dashboard(context);
     }
 
-    switch (_selectedIndex) {
-      case 0:
-        return HomeTab(assignedState: _assignedState);
-      case 1:
-        return AuditTab(assignedState: _assignedState);
-      case 2:
-        return AuditorReportsScreen(isManager: _userRole == 'manager');
-      case 3:
-        return PlanningTab(assignedState: _assignedState);
-      default:
-        return const Center(child: Text('Coming Soon'));
-    }
+    return IndexedStack(
+      index: _selectedIndex,
+      children: [
+        _visitedTabIndices.contains(0)
+            ? HomeTab(assignedState: _assignedState)
+            : const SizedBox.shrink(),
+        _visitedTabIndices.contains(1)
+            ? AuditTab(assignedState: _assignedState)
+            : const SizedBox.shrink(),
+        _visitedTabIndices.contains(2)
+            ? AuditorReportsScreen(isManager: _userRole == 'manager')
+            : const SizedBox.shrink(),
+        _visitedTabIndices.contains(3)
+            ? PlanningTab(assignedState: _assignedState)
+            : const SizedBox.shrink(),
+      ],
+    );
   }
 }

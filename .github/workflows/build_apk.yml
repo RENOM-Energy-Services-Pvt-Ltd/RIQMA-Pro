@@ -60,10 +60,11 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - Accurate login error detection (offline, wrong username, wrong password, both wrong) with inline error banner and visible Lottie loading state
-            - Performance fix eliminating Manager and OMS tab/search lag via stream caching and memoized analytics
-            - App-wide shimmer skeleton loading screens across Auditor, Manager, and OMS workspaces
-            - Liquid glossy semi-transparent bottom navigation bar with extendBody support
+            - Fixed OMS category navigation stalls by reusing scoped live NC feeds
+            - Added loading/error feedback and smoother OMS drill-down transitions
+            - Kept Auditor and Manager tab state alive while loading tabs on demand
+            - Reduced login and startup waits; kept optional sync and logging off the critical path
+            - Refined the wind-farm splash with natural turbine rise and varied rotor speeds
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

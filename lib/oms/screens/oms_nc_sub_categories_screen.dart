@@ -6,6 +6,7 @@ import '../models/oms_nc_item.dart';
 import '../models/oms_user_profile.dart';
 import '../services/oms_nc_repository.dart';
 import '../widgets/oms_category_card.dart';
+import '../widgets/oms_page_route.dart';
 import 'oms_nc_workspace_screen.dart';
 
 /// Sub Category 2-column grid for a turbine + main category (mirrors Auditor UI).
@@ -100,6 +101,19 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
       body: StreamBuilder<OmsNcFeedSnapshot>(
         stream: OmsNcRepository.instance.watchNcFeed(userProfile),
         builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(
+              child: Text(
+                'Unable to load sub-categories. Please go back and retry.',
+              ),
+            );
+          }
+          if (!snapshot.hasData && initialItems.isEmpty) {
+            return const Center(
+              child: CircularProgressIndicator(color: Color(0xFF00897B)),
+            );
+          }
+
           final scoped = snapshot.hasData
               ? _scopeItems(snapshot.data!.items)
               : initialItems;
@@ -171,7 +185,7 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
                 hasOpenOrRework: hasOpen,
                 onTap: () {
                   Navigator.of(context).push(
-                    MaterialPageRoute<void>(
+                    OmsPageRoute<void>(
                       builder: (_) => OmsNcWorkspaceScreen(
                         items: list,
                         userProfile: userProfile,

@@ -38,6 +38,7 @@ class ManagementShell extends StatefulWidget {
 
 class _ManagementShellState extends State<ManagementShell> {
   int _selectedIndex = 0;
+  final Set<int> _visitedTabIndices = <int>{0};
   int _reviewsSegment = 0;
   int _planningSegment = 0;
 
@@ -61,6 +62,14 @@ class _ManagementShellState extends State<ManagementShell> {
         period: AnalyticsPeriod.ytd,
       ),
     );
+  }
+
+  void _selectTab(int index) {
+    if (index == _selectedIndex && _visitedTabIndices.contains(index)) return;
+    setState(() {
+      _selectedIndex = index;
+      _visitedTabIndices.add(index);
+    });
   }
 
   @override
@@ -274,7 +283,7 @@ class _ManagementShellState extends State<ManagementShell> {
         body: IndexedStack(
           index: _selectedIndex,
           children: [
-            ManagerHomeTab(
+            _visitedTabIndices.contains(0) ? ManagerHomeTab(
               session: session,
               audits: _audits,
               plans: _plans,
@@ -283,38 +292,42 @@ class _ManagementShellState extends State<ManagementShell> {
               onOpenPendingReviews: () {
                 setState(() {
                   _reviewsSegment = 0;
+                  _visitedTabIndices.add(1);
                   _selectedIndex = 1;
                 });
               },
               onOpenPendingPlans: () {
                 setState(() {
                   _planningSegment = 0;
+                  _visitedTabIndices.add(2);
                   _selectedIndex = 2;
                 });
               },
-            ),
-            ManagerReviewsTab(
+            ) : const SizedBox.shrink(),
+            _visitedTabIndices.contains(1) ? ManagerReviewsTab(
               session: session,
               audits: _audits,
               isLoading: _auditsLoading,
               selectedSegment: _reviewsSegment,
               onSegmentChanged: (idx) => setState(() => _reviewsSegment = idx),
-            ),
-            ManagerPlanningTab(
+            ) : const SizedBox.shrink(),
+            _visitedTabIndices.contains(2) ? ManagerPlanningTab(
               session: session,
               plans: _plans,
               isLoading: _plansLoading,
               selectedSegment: _planningSegment,
               onSegmentChanged: (idx) =>
                   setState(() => _planningSegment = idx),
-            ),
-            ManagerAnalyticsTab(
+            ) : const SizedBox.shrink(),
+            _visitedTabIndices.contains(3) ? ManagerAnalyticsTab(
               session: session,
               audits: _audits,
               plans: _plans,
               isLoading: isLoading,
-            ),
-            QmsToolsTab(session: session),
+            ) : const SizedBox.shrink(),
+            _visitedTabIndices.contains(4)
+                ? QmsToolsTab(session: session)
+                : const SizedBox.shrink(),
           ],
         ),
         bottomNavigationBar: SafeArea(
@@ -324,7 +337,7 @@ class _ManagementShellState extends State<ManagementShell> {
             child: FlipkartBottomNavBar(
               showHomeIndicator: false,
               currentIndex: _selectedIndex,
-              onTap: (index) => setState(() => _selectedIndex = index),
+              onTap: _selectTab,
               items: const [
                 FlipkartNavItem(
                   icon: Icons.dashboard_outlined,

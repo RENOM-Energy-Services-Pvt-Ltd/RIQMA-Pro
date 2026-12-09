@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../widgets/app_skeleton.dart';
 import '../models/oms_user_profile.dart';
 import '../services/oms_nc_repository.dart';
+import '../widgets/oms_page_route.dart';
 import '../tabs/oms_dashboard_tab.dart';
 import '../tabs/oms_nc_queue_tab.dart';
 import '../tabs/oms_score_tab.dart';
@@ -139,7 +140,7 @@ class _OmsReviewQueueScreenState extends State<OmsReviewQueueScreen> {
                   if (items.isEmpty) return;
                   final first = items.first;
                   Navigator.of(context).push(
-                    MaterialPageRoute<void>(
+                    OmsPageRoute<void>(
                       builder: (_) => OmsNcMainCategoriesScreen(
                         userProfile: widget.userProfile,
                         site: first.site,

@@ -108,6 +108,8 @@ class OmsNcRepository {
 
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   Map<String, bool>? _cachedWorkmanPenaltyMap;
+  final Map<String, Stream<OmsNcFeedSnapshot>> _ncFeedStreams = {};
+  final Map<String, OmsNcFeedSnapshot> _latestNcFeeds = {};
 
   Future<Map<String, bool>> _getWorkmanPenaltyMap() async {
     if (_cachedWorkmanPenaltyMap != null &&
@@ -138,7 +140,20 @@ class OmsNcRepository {
 
   /// Real-time feed of NC items and approved audits scoped to [profile].
   Stream<OmsNcFeedSnapshot> watchNcFeed(OmsUserProfile profile) {
-    return _firestore.collection('audit_submissions').snapshots().asyncMap((snap) async {
+    final sites = profile.assignedSites
+        .map((site) => site.trim().toLowerCase())
+        .toList()
+      ..sort();
+    final streamKey = [
+      profile.uid,
+      profile.role.name,
+      profile.assignedState.trim().toLowerCase(),
+      sites.join(','),
+    ].join('|');
+    final cachedStream = _ncFeedStreams[streamKey];
+    if (cachedStream != null) return _replayLatestFeed(streamKey, cachedStream);
+
+    final sharedStream = _firestore.collection('audit_submissions').snapshots().asyncMap((snap) async {
       await CanonicalSchema.preloadTurbineNames();
       final workmanMap = await _getWorkmanPenaltyMap();
       final approvedDocs = <Map<String, dynamic>>[];
@@ -191,7 +206,21 @@ class OmsNcRepository {
         approvedAuditDocs: approvedDocs,
         workmanPenaltyMap: workmanMap,
       );
-    });
+    }).map((feed) {
+      _latestNcFeeds[streamKey] = feed;
+      return feed;
+    }).asBroadcastStream();
+    _ncFeedStreams[streamKey] = sharedStream;
+    return _replayLatestFeed(streamKey, sharedStream);
+  }
+
+  Stream<OmsNcFeedSnapshot> _replayLatestFeed(
+    String streamKey,
+    Stream<OmsNcFeedSnapshot> sharedStream,
+  ) async* {
+    final latest = _latestNcFeeds[streamKey];
+    if (latest != null) yield latest;
+    yield* sharedStream;
   }
 
   /// Watches pending review count for Auditor or Manager AppBar badge.

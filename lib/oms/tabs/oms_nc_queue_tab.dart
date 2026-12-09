@@ -5,6 +5,7 @@ import '../models/oms_nc_item.dart';
 import '../models/oms_user_profile.dart';
 import '../screens/oms_nc_main_categories_screen.dart';
 import '../services/oms_nc_repository.dart';
+import '../widgets/oms_page_route.dart';
 import 'oms_dashboard_tab.dart';
 
 /// Role-tailored NC Closure & Review queue supporting Turbine Cards and Flat List views.
@@ -127,7 +128,7 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
 
   void _openMainCategories(String site, String turbine, List<OmsNcItem> list) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      OmsPageRoute<void>(
         builder: (_) => OmsNcMainCategoriesScreen(
           userProfile: widget.userProfile,
           site: site,
