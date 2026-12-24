@@ -339,8 +339,8 @@ class AuditDetailsScreen extends StatelessWidget {
               ],
             ],
 
-            // On-the-Spot Correction Details
-            if (taskData['is_corrected'] == true) ...[
+            // Closure During Audit Details
+            if (CanonicalSchema.isClosedDuringAudit(taskData)) ...[
               const Divider(height: 24),
               Row(
                 children: [
@@ -362,7 +362,7 @@ class AuditDetailsScreen extends StatelessWidget {
                       border: Border.all(color: Colors.green),
                     ),
                     child: const Text(
-                      'RESOLVED',
+                      'CLOSED',
                       style: TextStyle(
                         color: Colors.green,
                         fontSize: 10,

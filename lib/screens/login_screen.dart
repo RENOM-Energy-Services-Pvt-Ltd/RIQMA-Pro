@@ -75,16 +75,24 @@ class _LoginScreenState extends State<LoginScreen> {
       return true;
     }
     if (error is FirebaseAuthException &&
-        error.code == 'network-request-failed') {
+        (error.code == 'network-request-failed' ||
+            error.code == 'unavailable')) {
       return true;
     }
     final text = error.toString().toLowerCase();
     return text.contains('network-request-failed') ||
+        text.contains('network error') ||
         text.contains('socketexception') ||
         text.contains('failed host lookup') ||
+        text.contains('unable to resolve host') ||
+        text.contains('no address associated with hostname') ||
         text.contains('network is unreachable') ||
         text.contains('connection refused') ||
-        text.contains('connection reset');
+        text.contains('connection reset') ||
+        text.contains('connection closed') ||
+        text.contains('software caused connection abort') ||
+        text.contains('timed out') ||
+        text.contains('timeout');
   }
 
   void _showErrorSnackBar(String message) {
@@ -109,13 +117,10 @@ class _LoginScreenState extends State<LoginScreen> {
     required String username,
     required String email,
   }) async {
-    var signedInTempAnon = false;
     try {
-      if (FirebaseAuth.instance.currentUser == null) {
-        await FirebaseAuth.instance
-            .signInAnonymously()
-            .timeout(const Duration(seconds: 2));
-        signedInTempAnon = true;
+      final currentUser = FirebaseAuth.instance.currentUser;
+      if (currentUser == null || currentUser.isAnonymous) {
+        return null;
       }
 
       final db = FirebaseFirestore.instance;
@@ -146,12 +151,6 @@ class _LoginScreenState extends State<LoginScreen> {
       return false;
     } catch (_) {
       return null;
-    } finally {
-      if (signedInTempAnon) {
-        try {
-          await FirebaseAuth.instance.signOut();
-        } catch (_) {}
-      }
     }
   }
 
@@ -188,7 +187,12 @@ class _LoginScreenState extends State<LoginScreen> {
           await RenomAuthService.instance
               .login(username: username, password: password)
               .timeout(const Duration(seconds: 8));
-        } catch (_) {}
+        } catch (fallbackErr) {
+        if (_isNetworkError(fallbackErr)) {
+          _showErrorSnackBar(_noInternetMessage);
+          return;
+        }
+      }
       }());
 
       // Resolve role & automatically route to role workspace
@@ -207,11 +211,16 @@ class _LoginScreenState extends State<LoginScreen> {
       await RenomAuthService.instance.logout();
       try {
         await FirebaseAuth.instance.signOut();
-      } catch (_) {}
+      } catch (fallbackErr) {
+        if (_isNetworkError(fallbackErr)) {
+          _showErrorSnackBar(_noInternetMessage);
+          return;
+        }
+      }
       await sessionProvider.clearSession();
       _showErrorSnackBar(authzErr.message);
     } on FirebaseAuthException catch (firebaseErr) {
-      if (firebaseErr.code == 'network-request-failed') {
+      if (_isNetworkError(firebaseErr)) {
         _showErrorSnackBar(_noInternetMessage);
         return;
       }
@@ -238,11 +247,21 @@ class _LoginScreenState extends State<LoginScreen> {
         await RenomAuthService.instance.logout();
         try {
           await FirebaseAuth.instance.signOut();
-        } catch (_) {}
+        } catch (fallbackErr) {
+        if (_isNetworkError(fallbackErr)) {
+          _showErrorSnackBar(_noInternetMessage);
+          return;
+        }
+      }
         await sessionProvider.clearSession();
         _showErrorSnackBar(authzErr.message);
         return;
-      } catch (_) {}
+      } catch (fallbackErr) {
+        if (_isNetworkError(fallbackErr)) {
+          _showErrorSnackBar(_noInternetMessage);
+          return;
+        }
+      }
 
       if (!renomSuccess && mounted) {
         var msg = _wrongBothMessage;
@@ -331,7 +350,12 @@ class _LoginScreenState extends State<LoginScreen> {
                     description: 'Password reset email requested for $email',
                     metadata: {'email': email},
                   );
-                } catch (_) {}
+                } catch (fallbackErr) {
+        if (_isNetworkError(fallbackErr)) {
+          _showErrorSnackBar(_noInternetMessage);
+          return;
+        }
+      }
 
                 if (dialogContext.mounted) {
                   Navigator.of(dialogContext).pop();
@@ -799,6 +823,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                                           height: 28,
                                                           repeat: true,
                                                           fit: BoxFit.contain,
+                                                          errorBuilder: (_, __, ___) => const Padding(
+                                                            padding: EdgeInsets.all(4),
+                                                            child: CircularProgressIndicator(
+                                                              strokeWidth: 2.5,
+                                                              color: _primaryTeal,
+                                                            ),
+                                                          ),
                                                         ),
                                                       ),
                                                       const SizedBox(width: 10),

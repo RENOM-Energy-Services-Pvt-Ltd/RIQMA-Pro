@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../services/renom_auth_service.dart';
+import '../../utils/canonical_schema.dart';
 
 /// Role classification across RIQMA-Pro unified app.
 enum OmsUserRole {
@@ -48,7 +49,9 @@ class OmsUserProfile {
   final String roleDisplay;
   final String teamType;
   final String assignedState;
+  final String assignedStateId;
   final List<String> assignedSites;
+  final List<String> assignedSiteIds;
 
   const OmsUserProfile({
     required this.uid,
@@ -60,6 +63,8 @@ class OmsUserProfile {
     required this.teamType,
     required this.assignedState,
     required this.assignedSites,
+    this.assignedStateId = '',
+    this.assignedSiteIds = const <String>[],
   });
 
   bool get isOmsUser =>
@@ -78,10 +83,108 @@ class OmsUserProfile {
     if (assignedSites.isNotEmpty) {
       return assignedSites.join(', ');
     }
+    if (assignedSiteIds.isNotEmpty) {
+      final resolved = assignedSiteIds
+          .map((id) => CanonicalSchema.readSiteName({CanonicalSchema.siteId: id}))
+          .where((name) => name.isNotEmpty)
+          .toList();
+      if (resolved.isNotEmpty) return resolved.join(', ');
+    }
     if (assignedState.isNotEmpty && assignedState.toLowerCase() != 'all') {
       return assignedState;
     }
+    if (assignedStateId.isNotEmpty) {
+      final resolved = CanonicalSchema.readStateName({
+        CanonicalSchema.stateId: assignedStateId,
+      });
+      if (resolved.isNotEmpty) return resolved;
+    }
     return 'All Sites';
+  }
+
+  /// Returns true when the given site/state scope matches this user's assigned
+  /// scope (ID-first, with exact trimmed lowercase name fallback).
+  bool matchesScope({
+    String? siteId,
+    String? siteName,
+    String? stateId,
+    String? stateName,
+  }) {
+    if (isManager) return true;
+
+    final cleanSiteId = (siteId ?? '').trim();
+    final cleanSiteName = (siteName ?? '').trim().toLowerCase();
+    final cleanStateId = (stateId ?? '').trim();
+    final cleanStateName = (stateName ?? '').trim().toLowerCase();
+
+    if (isSiteEngineer || isSiteIncharge) {
+      if (assignedSiteIds.isNotEmpty && cleanSiteId.isNotEmpty) {
+        return assignedSiteIds.contains(cleanSiteId);
+      }
+      if (assignedSites.isNotEmpty || assignedSiteIds.isNotEmpty) {
+        final effectiveSiteName = cleanSiteName.isNotEmpty
+            ? cleanSiteName
+            : (cleanSiteId.isNotEmpty
+                ? CanonicalSchema.readSiteName({
+                    CanonicalSchema.siteId: cleanSiteId,
+                  }).trim().toLowerCase()
+                : '');
+        if (effectiveSiteName.isNotEmpty) {
+          if (assignedSites.any(
+            (s) => s.trim().toLowerCase() == effectiveSiteName,
+          )) {
+            return true;
+          }
+          return assignedSiteIds.any(
+            (id) =>
+                CanonicalSchema.readSiteName({CanonicalSchema.siteId: id})
+                    .trim()
+                    .toLowerCase() ==
+                effectiveSiteName,
+          );
+        }
+      }
+      if (assignedStateId.isNotEmpty && cleanStateId.isNotEmpty) {
+        return assignedStateId == cleanStateId;
+      }
+      final effectiveAssignedState = assignedState.trim().isNotEmpty
+          ? assignedState.trim().toLowerCase()
+          : (assignedStateId.isNotEmpty
+              ? CanonicalSchema.readStateName({
+                  CanonicalSchema.stateId: assignedStateId,
+                }).trim().toLowerCase()
+              : '');
+      if (effectiveAssignedState.isNotEmpty && cleanStateName.isNotEmpty) {
+        return effectiveAssignedState == cleanStateName;
+      }
+      return true;
+    }
+
+    // Auditor territorial state scope
+    if (assignedStateId.isNotEmpty && cleanStateId.isNotEmpty) {
+      return assignedStateId == cleanStateId;
+    }
+    final targetState = (assignedState.trim().isNotEmpty &&
+            assignedState.trim().toLowerCase() != 'all')
+        ? assignedState.trim().toLowerCase()
+        : (assignedStateId.isNotEmpty
+            ? CanonicalSchema.readStateName({
+                CanonicalSchema.stateId: assignedStateId,
+              }).trim().toLowerCase()
+            : '');
+    if (targetState.isNotEmpty) {
+      final effectiveStateName = cleanStateName.isNotEmpty
+          ? cleanStateName
+          : (cleanStateId.isNotEmpty
+              ? CanonicalSchema.readStateName({
+                  CanonicalSchema.stateId: cleanStateId,
+                }).trim().toLowerCase()
+              : '');
+      if (effectiveStateName.isNotEmpty) {
+        return effectiveStateName == targetState;
+      }
+    }
+    return true;
   }
 
   /// Parses role string from Firestore `users.role` / `users.team_type`.
@@ -139,6 +242,55 @@ class OmsUserProfile {
     return sites;
   }
 
+  static String _extractStringId(dynamic value) {
+    if (value == null) return '';
+    if (value is DocumentReference) return value.id.trim();
+    final str = value.toString().trim();
+    if (str.isEmpty ||
+        str.toLowerCase() == 'null' ||
+        str.toLowerCase() == 'all') {
+      return '';
+    }
+    return str;
+  }
+
+  /// Parses `assigned_site_ids` (List) and `assigned_site_id` (String or comma-separated).
+  static List<String> parseAssignedSiteIds(Map<String, dynamic> data) {
+    final ids = <String>[];
+    void addId(dynamic value) {
+      if (value == null) return;
+      if (value is DocumentReference) {
+        final id = value.id.trim();
+        if (id.isNotEmpty && !ids.contains(id)) {
+          ids.add(id);
+        }
+        return;
+      }
+      if (value is Iterable) {
+        for (final item in value) {
+          addId(item);
+        }
+        return;
+      }
+      final str = value.toString().trim();
+      if (str.isEmpty ||
+          str.toLowerCase() == 'null' ||
+          str.toLowerCase() == 'all') {
+        return;
+      }
+      for (final part in str.split(',')) {
+        final clean = part.trim();
+        if (clean.isNotEmpty && !ids.contains(clean)) {
+          ids.add(clean);
+        }
+      }
+    }
+
+    addId(data['assigned_site_ids']);
+    addId(data['assigned_site_id']);
+    return ids;
+  }
+
   factory OmsUserProfile.fromFirestoreMap(
     Map<String, dynamic> data, {
     String fallbackUid = '',
@@ -154,6 +306,32 @@ class OmsUserProfile {
     final empIdRaw = data['employee_id']?.toString().trim() ?? '';
     final uidRaw = data['uid']?.toString().trim() ?? '';
     final stateRaw = data['assigned_state']?.toString().trim() ?? '';
+    final cleanRawState = stateRaw.toLowerCase() == 'all' ? '' : stateRaw;
+    final assignedStateId = _extractStringId(data['assigned_state_id']);
+    final resolvedState = assignedStateId.isNotEmpty
+        ? CanonicalSchema.readStateName({
+            CanonicalSchema.stateId: assignedStateId,
+            CanonicalSchema.stateName: cleanRawState,
+          })
+        : cleanRawState;
+
+    final assignedSiteIds = parseAssignedSiteIds(data);
+    final rawSites = parseAssignedSites(data);
+    final resolvedSitesFromIds = <String>[];
+    for (final siteId in assignedSiteIds) {
+      final resolvedName = CanonicalSchema.readSiteName({
+        CanonicalSchema.siteId: siteId,
+      }).trim();
+      if (resolvedName.isNotEmpty &&
+          !resolvedSitesFromIds
+              .any((s) => s.toLowerCase() == resolvedName.toLowerCase())) {
+        resolvedSitesFromIds.add(resolvedName);
+      }
+    }
+    final resolvedSites = (assignedSiteIds.isNotEmpty &&
+            resolvedSitesFromIds.length == assignedSiteIds.length)
+        ? resolvedSitesFromIds
+        : (rawSites.isNotEmpty ? rawSites : resolvedSitesFromIds);
 
     return OmsUserProfile(
       uid: uidRaw.isNotEmpty ? uidRaw : fallbackUid,
@@ -170,13 +348,41 @@ class OmsUserProfile {
                   parsedRole == OmsUserRole.siteIncharge)
               ? 'site_oms'
               : 'auditor'),
-      assignedState: stateRaw.toLowerCase() == 'all' ? '' : stateRaw,
-      assignedSites: parseAssignedSites(data),
+      assignedState: resolvedState,
+      assignedStateId: assignedStateId,
+      assignedSites: resolvedSites,
+      assignedSiteIds: assignedSiteIds,
     );
   }
 
   factory OmsUserProfile.fromRenomUser(RenomUser user) {
     final parsedRole = parseRole(user.role, teamType: user.teamType);
+    final cleanRawState =
+        user.assignedState.toLowerCase() == 'all' ? '' : user.assignedState;
+    final resolvedState = user.assignedStateId.isNotEmpty
+        ? CanonicalSchema.readStateName({
+            CanonicalSchema.stateId: user.assignedStateId,
+            CanonicalSchema.stateName: cleanRawState,
+          })
+        : cleanRawState;
+    final rawSites = user.assignedSite.trim().isNotEmpty &&
+            user.assignedSite.trim().toLowerCase() != 'all'
+        ? user.assignedSite
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : const <String>[];
+    final resolvedSitesFromIds = user.assignedSiteIds
+        .map((id) =>
+            CanonicalSchema.readSiteName({CanonicalSchema.siteId: id}).trim())
+        .where((name) => name.isNotEmpty)
+        .toList();
+    final resolvedSites = (user.assignedSiteIds.isNotEmpty &&
+            resolvedSitesFromIds.length == user.assignedSiteIds.length)
+        ? resolvedSitesFromIds
+        : (rawSites.isNotEmpty ? rawSites : resolvedSitesFromIds);
+
     return OmsUserProfile(
       uid: user.docId,
       name: user.name,
@@ -187,16 +393,10 @@ class OmsUserProfile {
           ? user.roleDisplay
           : parsedRole.defaultDisplayTitle,
       teamType: user.teamType,
-      assignedState:
-          user.assignedState.toLowerCase() == 'all' ? '' : user.assignedState,
-      assignedSites: user.assignedSite.trim().isNotEmpty &&
-              user.assignedSite.trim().toLowerCase() != 'all'
-          ? user.assignedSite
-              .split(',')
-              .map((e) => e.trim())
-              .where((e) => e.isNotEmpty)
-              .toList()
-          : const <String>[],
+      assignedState: resolvedState,
+      assignedStateId: user.assignedStateId,
+      assignedSites: resolvedSites,
+      assignedSiteIds: user.assignedSiteIds,
     );
   }
 

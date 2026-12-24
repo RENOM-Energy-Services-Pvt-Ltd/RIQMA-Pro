@@ -33,10 +33,7 @@ class OmsNcFeedSnapshot {
   OmsScoreSummary computeScore({String? siteFilter, bool currentFyOnly = false}) {
     final filteredAudits = approvedAuditDocs.where((doc) {
       if (siteFilter != null && siteFilter.isNotEmpty) {
-        final s = CanonicalSchema.firstNonEmpty([
-          doc['site_name'],
-          doc['site'],
-        ]).toLowerCase();
+        final s = CanonicalSchema.readSiteName(doc).toLowerCase();
         if (s != siteFilter.trim().toLowerCase()) return false;
       }
       if (currentFyOnly && !isAuditInCurrentFy(doc)) return false;
@@ -101,13 +98,34 @@ class SiteEngineerOption {
   });
 }
 
+/// Option item from `audit_configs` preserving canonical ID and display label.
+class OmsConfigOption {
+  final String id;
+  final String label;
+
+  const OmsConfigOption({
+    required this.id,
+    required this.label,
+  });
+}
+
 /// Repository powering OMS NC closure, 4-stage review, scoring, and dual MIS sync.
 class OmsNcRepository {
-  OmsNcRepository._();
+  OmsNcRepository._([FirebaseFirestore? firestore, bool enableActivityLog = true])
+      : _firestore = firestore ?? FirebaseFirestore.instance,
+        _enableActivityLog = enableActivityLog;
   static final OmsNcRepository instance = OmsNcRepository._();
 
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  /// Creates an isolated repository backed by [firestore] (for unit tests).
+  @visibleForTesting
+  factory OmsNcRepository.withFirestore(FirebaseFirestore firestore) =>
+      OmsNcRepository._(firestore, false);
+
+  final FirebaseFirestore _firestore;
+  final bool _enableActivityLog;
   Map<String, bool>? _cachedWorkmanPenaltyMap;
+  final Map<String, String> _rootCauseLabelToId = <String, String>{};
+  final Map<String, String> _materialStatusLabelToId = <String, String>{};
   final Map<String, Stream<OmsNcFeedSnapshot>> _ncFeedStreams = {};
   final Map<String, OmsNcFeedSnapshot> _latestNcFeeds = {};
 
@@ -154,7 +172,7 @@ class OmsNcRepository {
     if (cachedStream != null) return _replayLatestFeed(streamKey, cachedStream);
 
     final sharedStream = _firestore.collection('audit_submissions').snapshots().asyncMap((snap) async {
-      await CanonicalSchema.preloadTurbineNames();
+      await CanonicalSchema.preloadMasterLookups(firestore: _firestore);
       final workmanMap = await _getWorkmanPenaltyMap();
       final approvedDocs = <Map<String, dynamic>>[];
       final items = <OmsNcItem>[];
@@ -270,42 +288,31 @@ class OmsNcRepository {
   bool _matchesUserScope(Map<String, dynamic> doc, OmsUserProfile profile) {
     if (profile.isManager) return true;
 
-    final docSite = CanonicalSchema.firstNonEmpty([
-      doc['site'],
-      doc['site_name'],
-    ]).toLowerCase();
-    final docState = CanonicalSchema.firstNonEmpty([
-      doc['state'],
-      doc['state_name'],
-    ]).toLowerCase();
+    final docSiteId = CanonicalSchema.readSiteId(doc);
+    final docSite = CanonicalSchema.readSiteName(doc);
+    final docStateId = CanonicalSchema.readStateId(doc);
+    final docState = CanonicalSchema.readStateName(doc);
 
     if (profile.isSiteEngineer || profile.isSiteIncharge) {
-      if (profile.assignedSites.isNotEmpty) {
-        final allowedSites =
-            profile.assignedSites.map((e) => e.trim().toLowerCase()).toSet();
-        if (docSite.isNotEmpty) {
-          return allowedSites.any(
-            (s) => docSite == s || docSite.contains(s) || s.contains(docSite),
-          );
-        }
-      }
-      if (profile.assignedState.isNotEmpty) {
-        final targetState = profile.assignedState.trim().toLowerCase();
-        return docState.isEmpty || docState == targetState;
-      }
+      return profile.matchesScope(
+        siteId: docSiteId,
+        siteName: docSite,
+        stateId: docStateId,
+        stateName: docState,
+      );
+    }
+
+    // Auditor scope: territorial state filter (ID-first) OR audits created by this auditor
+    if (profile.matchesScope(
+      siteId: docSiteId,
+      siteName: docSite,
+      stateId: docStateId,
+      stateName: docState,
+    )) {
       return true;
     }
-
-    // Auditor scope: state filter OR audits created by this auditor
-    if (profile.assignedState.isNotEmpty &&
-        profile.assignedState.toLowerCase() != 'all') {
-      final targetState = profile.assignedState.trim().toLowerCase();
-      if (docState.isNotEmpty && docState == targetState) return true;
-      final auditorId = doc['auditor_id']?.toString().trim() ?? '';
-      return profile.uid.isNotEmpty && auditorId == profile.uid;
-    }
-
-    return true;
+    final auditorId = CanonicalSchema.readAuditorId(doc);
+    return profile.uid.isNotEmpty && auditorId == profile.uid;
   }
 
   /// Fetches site engineers from `users` for Site Incharge NC assignment.
@@ -359,54 +366,86 @@ class OmsNcRepository {
 
   /// Fetches root cause options from `audit_configs/root_causes`.
   Future<List<String>> fetchRootCauses() async {
-    return _fetchConfigList(
+    final options = await fetchRootCauseOptions();
+    return options.map((e) => e.label).toList();
+  }
+
+  /// Fetches root cause options preserving `{id, label}` pairs.
+  Future<List<OmsConfigOption>> fetchRootCauseOptions() {
+    return _fetchConfigOptions(
       docId: 'root_causes',
       fallback: _defaultRootCauses,
+      masterKind: 'root_cause',
+      labelToIdCache: _rootCauseLabelToId,
     );
   }
 
   /// Fetches material / PI status options from `audit_configs/material_statuses`.
   Future<List<String>> fetchMaterialStatuses() async {
-    return _fetchConfigList(
+    final options = await fetchMaterialStatusOptions();
+    return options.map((e) => e.label).toList();
+  }
+
+  /// Fetches material / PI status options preserving `{id, label}` pairs.
+  Future<List<OmsConfigOption>> fetchMaterialStatusOptions() {
+    return _fetchConfigOptions(
       docId: 'material_statuses',
       fallback: _defaultMaterialStatuses,
+      masterKind: 'material_status',
+      labelToIdCache: _materialStatusLabelToId,
     );
   }
 
-  Future<List<String>> _fetchConfigList({
+  Future<List<OmsConfigOption>> _fetchConfigOptions({
     required String docId,
     required List<String> fallback,
+    required String masterKind,
+    required Map<String, String> labelToIdCache,
   }) async {
     try {
       final doc = await _firestore.collection('audit_configs').doc(docId).get();
       if (doc.exists && doc.data() != null) {
         final data = doc.data()!;
-        final out = <String>[];
-        final values = data['values'];
-        if (values is Iterable) {
-          for (final v in values) {
-            final s = v?.toString().trim() ?? '';
-            if (s.isNotEmpty) out.add(s);
-          }
-        }
+        final out = <OmsConfigOption>[];
         final items = data['items'];
-        if (out.isEmpty && items is Iterable) {
+        if (items is Iterable) {
           for (final item in items) {
             if (item is Map) {
-              final label = (item['label'] ?? item['name'] ?? '').toString().trim();
-              if (label.isNotEmpty) out.add(label);
+              final id = (item['id'] ?? '').toString().trim();
+              final label =
+                  (item['label'] ?? item['name'] ?? '').toString().trim();
+              if (label.isNotEmpty) {
+                out.add(OmsConfigOption(id: id, label: label));
+                if (id.isNotEmpty) {
+                  labelToIdCache[label.toLowerCase()] = id;
+                  CanonicalSchema.registerMasterLabel(masterKind, id, label);
+                }
+              }
             } else {
               final s = item?.toString().trim() ?? '';
-              if (s.isNotEmpty) out.add(s);
+              if (s.isNotEmpty) {
+                out.add(OmsConfigOption(id: '', label: s));
+              }
+            }
+          }
+        }
+        final values = data['values'];
+        if (out.isEmpty && values is Iterable) {
+          for (final v in values) {
+            final s = v?.toString().trim() ?? '';
+            if (s.isNotEmpty) {
+              out.add(OmsConfigOption(id: '', label: s));
             }
           }
         }
         if (out.isNotEmpty) return out;
       }
     } catch (e) {
-      debugPrint('OmsNcRepository._fetchConfigList($docId) error: $e');
+      debugPrint('OmsNcRepository._fetchConfigOptions($docId) error: $e');
     }
-    return fallback;
+    return fallback
+        .map((label) => OmsConfigOption(id: '', label: label))
+        .toList();
   }
 
   /// Uploads a closure proof photo to Firebase Storage with exponential backoff retry.
@@ -494,8 +533,10 @@ class OmsNcRepository {
     required String closureRemark,
     required List<String> localPhotoPaths,
     String rootCause = '',
+    String rootCauseId = '',
     bool isMaterialRelated = false,
     String piStatus = '',
+    String materialStatusId = '',
     String piNumber = '',
   }) async {
     final previousRemoteUrls = List<String>.from(item.closurePhotos);
@@ -512,6 +553,27 @@ class OmsNcRepository {
     }
     if (uploadedUrls.isEmpty) {
       throw Exception('Unable to upload proof photo. Check network and retry.');
+    }
+
+    final cleanRootCause = rootCause.trim();
+    var resolvedRootCauseId = rootCauseId.trim();
+    if (cleanRootCause.isNotEmpty && resolvedRootCauseId.isEmpty) {
+      if (_rootCauseLabelToId.isEmpty) {
+        await fetchRootCauseOptions();
+      }
+      resolvedRootCauseId =
+          _rootCauseLabelToId[cleanRootCause.toLowerCase()] ?? '';
+    }
+
+    final cleanPiStatus = isMaterialRelated ? piStatus.trim() : '';
+    var resolvedMaterialStatusId =
+        isMaterialRelated ? materialStatusId.trim() : '';
+    if (cleanPiStatus.isNotEmpty && resolvedMaterialStatusId.isEmpty) {
+      if (_materialStatusLabelToId.isEmpty) {
+        await fetchMaterialStatusOptions();
+      }
+      resolvedMaterialStatusId =
+          _materialStatusLabelToId[cleanPiStatus.toLowerCase()] ?? '';
     }
 
     final nowIso = DateTime.now().toIso8601String();
@@ -535,16 +597,21 @@ class OmsNcRepository {
           NcWorkflowStage.pendingSiteIncharge.key,
       FieldPath(['audit_data', item.taskKey, CanonicalSchema.closureRemark]):
           closureRemark.trim(),
-      if (rootCause.trim().isNotEmpty)
+      if (cleanRootCause.isNotEmpty)
         FieldPath(['audit_data', item.taskKey, CanonicalSchema.rootCause]):
-            rootCause.trim(),
+            cleanRootCause,
+      if (resolvedRootCauseId.isNotEmpty)
+        FieldPath(['audit_data', item.taskKey, CanonicalSchema.rootCauseId]):
+            resolvedRootCauseId,
       FieldPath(['audit_data', item.taskKey, CanonicalSchema.closurePhotos]):
           uploadedUrls,
       FieldPath(['audit_data', item.taskKey, 'closure_photo']): uploadedUrls.first,
       FieldPath(['audit_data', item.taskKey, CanonicalSchema.isMaterialRelated]):
           isMaterialRelated,
       FieldPath(['audit_data', item.taskKey, CanonicalSchema.piStatus]):
-          isMaterialRelated ? piStatus.trim() : '',
+          cleanPiStatus,
+      FieldPath(['audit_data', item.taskKey, CanonicalSchema.materialStatusId]):
+          resolvedMaterialStatusId,
       FieldPath(['audit_data', item.taskKey, CanonicalSchema.piNumber]):
           isMaterialRelated ? piNumber.trim() : '',
       FieldPath(['audit_data', item.taskKey, CanonicalSchema.engineerSubmittedBy]):
@@ -561,6 +628,30 @@ class OmsNcRepository {
     };
 
     await _applyFieldPathUpdate(item.auditId, updates);
+    await _syncNcDocument(
+      item: item,
+      status: 'pending_review',
+      closureStatus: 'pending_review',
+      workflowStage: NcWorkflowStage.pendingSiteIncharge.key,
+      isClosed: false,
+      closureRemark: closureRemark.trim(),
+      closurePhotos: uploadedUrls,
+      extraFields: <String, dynamic>{
+        'closure_photo_url': uploadedUrls.first,
+        if (cleanRootCause.isNotEmpty) CanonicalSchema.rootCause: cleanRootCause,
+        if (resolvedRootCauseId.isNotEmpty)
+          CanonicalSchema.rootCauseId: resolvedRootCauseId,
+        CanonicalSchema.isMaterialRelated: isMaterialRelated,
+        CanonicalSchema.piStatus: cleanPiStatus,
+        CanonicalSchema.materialStatusId: resolvedMaterialStatusId,
+        CanonicalSchema.piNumber: isMaterialRelated ? piNumber.trim() : '',
+        CanonicalSchema.engineerSubmittedBy: actor.name,
+        CanonicalSchema.engineerSubmittedById: actor.uid,
+        CanonicalSchema.engineerSubmittedAt: nowIso,
+        CanonicalSchema.returnReason: '',
+        CanonicalSchema.reworkTarget: '',
+      },
+    );
     await StorageCleanupService().deleteRemovedUrls(
       previousUrls: previousRemoteUrls,
       survivingUrls: uploadedUrls,
@@ -665,6 +756,32 @@ class OmsNcRepository {
     };
 
     await _applyFieldPathUpdate(item.auditId, updates);
+    await _syncNcDocument(
+      item: item,
+      status: approve ? 'pending_review' : 'open',
+      closureStatus: approve ? 'pending_review' : 'rejected',
+      workflowStage: nextStage.key,
+      isClosed: false,
+      closureRemark: item.closureRemark,
+      closurePhotos: item.closurePhotos,
+      extraFields: <String, dynamic>{
+        CanonicalSchema.inchargeReviewedBy: actor.name,
+        CanonicalSchema.inchargeReviewedById: actor.uid,
+        CanonicalSchema.inchargeReviewedAt: nowIso,
+        CanonicalSchema.inchargeRemark: remark.trim(),
+        if (!approve) ...{
+          CanonicalSchema.reworkTarget: NcReworkTarget.engineer.key,
+          CanonicalSchema.returnReason: remark.trim(),
+          CanonicalSchema.rejectionRemark: remark.trim(),
+          CanonicalSchema.returnedByName: actor.name,
+          CanonicalSchema.returnedByRole: 'Site Incharge',
+          CanonicalSchema.returnedAt: nowIso,
+        } else ...{
+          CanonicalSchema.returnReason: '',
+          CanonicalSchema.reworkTarget: '',
+        },
+      },
+    );
 
     await _logAndNotify(
       actionType: approve ? 'NC_INCHARGE_APPROVED' : 'NC_INCHARGE_REJECTED',
@@ -737,6 +854,32 @@ class OmsNcRepository {
     };
 
     await _applyFieldPathUpdate(item.auditId, updates);
+    await _syncNcDocument(
+      item: item,
+      status: approve ? 'pending_review' : 'open',
+      closureStatus: approve ? 'pending_review' : 'rejected',
+      workflowStage: nextStage.key,
+      isClosed: false,
+      closureRemark: item.closureRemark,
+      closurePhotos: item.closurePhotos,
+      extraFields: <String, dynamic>{
+        CanonicalSchema.auditorVerifiedBy: actor.name,
+        CanonicalSchema.auditorVerifiedById: actor.uid,
+        CanonicalSchema.auditorVerifiedAt: nowIso,
+        CanonicalSchema.auditorRemark: remark.trim(),
+        if (!approve) ...{
+          CanonicalSchema.reworkTarget: reworkTarget.key,
+          CanonicalSchema.returnReason: remark.trim(),
+          CanonicalSchema.rejectionRemark: remark.trim(),
+          CanonicalSchema.returnedByName: actor.name,
+          CanonicalSchema.returnedByRole: 'Auditor',
+          CanonicalSchema.returnedAt: nowIso,
+        } else ...{
+          CanonicalSchema.returnReason: '',
+          CanonicalSchema.reworkTarget: '',
+        },
+      },
+    );
 
     await _logAndNotify(
       actionType: approve ? 'NC_AUDITOR_VERIFIED' : 'NC_AUDITOR_REJECTED',
@@ -792,12 +935,19 @@ class OmsNcRepository {
           updatedHistory,
       if (approve) ...{
         FieldPath(['audit_data', item.taskKey, 'closure_status']): 'Closed',
+        FieldPath(['audit_data', item.taskKey, CanonicalSchema.isClosed]): true,
+        FieldPath(['audit_data', item.taskKey, CanonicalSchema.closedDuringAudit]):
+            item.closedDuringAudit,
         FieldPath(['audit_data', item.taskKey, 'is_corrected']): true,
         FieldPath(['audit_data', item.taskKey, CanonicalSchema.closureDate]):
             Timestamp.fromDate(now),
         FieldPath(['audit_data', item.taskKey, CanonicalSchema.returnReason]): '',
         FieldPath(['audit_data', item.taskKey, CanonicalSchema.reworkTarget]): '',
       } else ...{
+        FieldPath(['audit_data', item.taskKey, CanonicalSchema.isClosed]): false,
+        FieldPath(['audit_data', item.taskKey, CanonicalSchema.closedDuringAudit]):
+            item.closedDuringAudit,
+        FieldPath(['audit_data', item.taskKey, 'is_corrected']): false,
         FieldPath(['audit_data', item.taskKey, CanonicalSchema.reworkTarget]):
             reworkTarget.key,
         FieldPath(['audit_data', item.taskKey, CanonicalSchema.returnReason]):
@@ -817,6 +967,7 @@ class OmsNcRepository {
       final auditRef = _firestore.collection('audit_submissions').doc(item.auditId);
       final misRef =
           _firestore.collection('SQA RIQMA MIS').doc(item.compositeId);
+      final ncRef = _firestore.collection('ncs').doc(item.compositeId);
 
       // Update audit_submissions using FieldPath entries
       final updateArgs = <Object, Object?>{};
@@ -830,49 +981,100 @@ class OmsNcRepository {
           : 0;
       final closureDateStr =
           '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year}';
+      final closureTs = Timestamp.fromDate(now);
 
-      batch.set(
-        misRef,
-        <String, dynamic>{
-          'doc_id': item.compositeId,
-          'audit_id': item.auditId,
-          if (item.auditUniqueId.isNotEmpty)
-            CanonicalSchema.auditUniqueId: item.auditUniqueId,
-          if (item.ncUniqueId.isNotEmpty)
-            CanonicalSchema.ncUniqueId: item.ncUniqueId,
-          'task_key': item.taskKey,
-          'state': item.state,
-          'site': item.site,
-          'turbine_no': item.turbine,
-          'turbine_model': item.turbineModel,
-          'turbine_make': item.turbineMake,
-          'customer': item.customerName,
-          'main_category': item.mainCategory,
-          'sub_category': item.subCategory,
-          'task_description': item.checkpoint,
-          'observation_summary': item.observation,
-          'severity_classification': item.severity,
-          'root_cause': item.rootCause,
-          'is_material_related': item.isMaterialRelated,
-          'pi_status': item.piStatus,
-          'pi_number': item.piNumber,
-          'status': 'Close',
-          'date_of_closure': closureDateStr,
-          'action_taken': item.closureRemark,
-          'closure_photos': item.closurePhotos,
-          if (item.closurePhotos.isNotEmpty)
-            'closure_photo': item.closurePhotos.first,
-          'days_taken': daysTaken,
-          'approved_by_manager': actor.name,
-          'approval_timestamp': FieldValue.serverTimestamp(),
-          'closure_workflow_stage': NcWorkflowStage.closedApproved.key,
-        },
-        SetOptions(merge: true),
-      );
+      batch
+        ..set(
+          misRef,
+          <String, dynamic>{
+            'doc_id': item.compositeId,
+            'audit_id': item.auditId,
+            if (item.auditUniqueId.isNotEmpty)
+              CanonicalSchema.auditUniqueId: item.auditUniqueId,
+            if (item.ncUniqueId.isNotEmpty)
+              CanonicalSchema.ncUniqueId: item.ncUniqueId,
+            'task_key': item.taskKey,
+            'state': item.state,
+            'site': item.site,
+            'turbine_no': item.turbine,
+            'turbine_model': item.turbineModel,
+            'turbine_make': item.turbineMake,
+            'customer': item.customerName,
+            'main_category': item.mainCategory,
+            'sub_category': item.subCategory,
+            'task_description': item.checkpoint,
+            'observation_summary': item.observation,
+            'severity_classification': item.severity,
+            'root_cause': item.rootCause,
+            'is_material_related': item.isMaterialRelated,
+            'pi_status': item.piStatus,
+            'pi_number': item.piNumber,
+            'status': 'Close',
+            'date_of_closure': closureDateStr,
+            'action_taken': item.closureRemark,
+            'closure_photos': item.closurePhotos,
+            if (item.closurePhotos.isNotEmpty)
+              'closure_photo': item.closurePhotos.first,
+            'days_taken': daysTaken,
+            'approved_by_manager': actor.name,
+            'approval_timestamp': FieldValue.serverTimestamp(),
+            'closure_workflow_stage': NcWorkflowStage.closedApproved.key,
+            CanonicalSchema.closedDuringAudit: item.closedDuringAudit,
+          },
+          SetOptions(merge: true),
+        )
+        ..set(
+          ncRef,
+          <String, dynamic>{
+            'audit_id': item.auditId,
+            'task_key': item.taskKey,
+            'status': 'closed',
+            'closure_status': 'approved',
+            CanonicalSchema.closureWorkflowStage: NcWorkflowStage.closedApproved.key,
+            CanonicalSchema.isClosed: true,
+            CanonicalSchema.closedDuringAudit: item.closedDuringAudit,
+            'is_corrected': true,
+            CanonicalSchema.closureRemark: item.closureRemark,
+            'action_remark': item.closureRemark,
+            CanonicalSchema.closurePhotos: item.closurePhotos,
+            if (item.closurePhotos.isNotEmpty)
+              'closure_photo_url': item.closurePhotos.first,
+            CanonicalSchema.closureDate: closureTs,
+            CanonicalSchema.managerApprovedBy: actor.name,
+            CanonicalSchema.managerApprovedById: actor.uid,
+            CanonicalSchema.managerApprovedAt: nowIso,
+            CanonicalSchema.managerRemark: remark.trim(),
+            CanonicalSchema.returnReason: '',
+            CanonicalSchema.reworkTarget: '',
+            'updated_at': FieldValue.serverTimestamp(),
+          },
+          SetOptions(merge: true),
+        );
 
       await batch.commit();
     } else {
       await _applyFieldPathUpdate(item.auditId, updates);
+      await _syncNcDocument(
+        item: item,
+        status: 'open',
+        closureStatus: 'rejected',
+        workflowStage: nextStage.key,
+        isClosed: false,
+        closureRemark: item.closureRemark,
+        closurePhotos: item.closurePhotos,
+        extraFields: <String, dynamic>{
+          CanonicalSchema.managerApprovedBy: actor.name,
+          CanonicalSchema.managerApprovedById: actor.uid,
+          CanonicalSchema.managerApprovedAt: nowIso,
+          CanonicalSchema.managerRemark: remark.trim(),
+          CanonicalSchema.reworkTarget: reworkTarget.key,
+          CanonicalSchema.returnReason: remark.trim(),
+          CanonicalSchema.rejectionRemark: remark.trim(),
+          CanonicalSchema.returnedByName: actor.name,
+          CanonicalSchema.returnedByRole: 'Manager',
+          CanonicalSchema.returnedAt: nowIso,
+        },
+      );
     }
 
     await _logAndNotify(
@@ -885,6 +1087,42 @@ class OmsNcRepository {
       remark: remark.trim(),
       reworkTarget: approve ? '' : reworkTarget.key,
     );
+  }
+
+  Future<void> _syncNcDocument({
+    required OmsNcItem item,
+    required String status,
+    required String closureStatus,
+    required String workflowStage,
+    required bool isClosed,
+    required String closureRemark,
+    required List<String> closurePhotos,
+    DateTime? closureDate,
+    Map<String, dynamic> extraFields = const <String, dynamic>{},
+  }) async {
+    try {
+      await _firestore.collection('ncs').doc(item.compositeId).set(
+        <String, dynamic>{
+          'audit_id': item.auditId,
+          'task_key': item.taskKey,
+          'status': status,
+          'closure_status': closureStatus,
+          CanonicalSchema.closureWorkflowStage: workflowStage,
+          CanonicalSchema.isClosed: isClosed,
+          CanonicalSchema.closedDuringAudit: item.closedDuringAudit,
+          CanonicalSchema.closureRemark: closureRemark,
+          'action_remark': closureRemark,
+          CanonicalSchema.closurePhotos: closurePhotos,
+          CanonicalSchema.closureDate:
+              closureDate != null ? Timestamp.fromDate(closureDate) : null,
+          'updated_at': FieldValue.serverTimestamp(),
+          ...extraFields,
+        },
+        SetOptions(merge: true),
+      );
+    } catch (e) {
+      debugPrint('OmsNcRepository._syncNcDocument(${item.compositeId}) error: $e');
+    }
   }
 
   Future<void> _applyFieldPathUpdate(
@@ -907,6 +1145,7 @@ class OmsNcRepository {
     required String remark,
     String reworkTarget = '',
   }) async {
+    if (!_enableActivityLog) return;
     await ActivityLogService.instance.logActivity(
       actionType: actionType,
       description: description,

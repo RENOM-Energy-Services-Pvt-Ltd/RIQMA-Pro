@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/renom_auth_service.dart';
+import '../../utils/canonical_schema.dart';
 
 /// Application role hierarchy for RIQMA-Pro.
 enum AppUserRole {
@@ -57,8 +58,14 @@ class UserSession {
   /// Assigned state for territorial scoping (`null` means All States).
   final String? assignedState;
 
+  /// Assigned state document ID for territorial scoping (`null` means unscoped).
+  final String? assignedStateId;
+
   /// Assigned site names for OMS site-level scoping.
   final List<String> assignedSites;
+
+  /// Assigned site document IDs for OMS site-level scoping.
+  final List<String> assignedSiteIds;
 
   /// Team type (`site_oms` for OMS users, `auditor` otherwise).
   final String teamType;
@@ -79,7 +86,9 @@ class UserSession {
     required this.role,
     required this.assignedState,
     required this.workspaceMode,
+    this.assignedStateId,
     this.assignedSites = const <String>[],
+    this.assignedSiteIds = const <String>[],
     this.teamType = 'auditor',
     this.roleDisplay = '',
   });
@@ -104,7 +113,8 @@ class UserSession {
   bool get hasAllStateAccess =>
       role == AppUserRole.admin ||
       role == AppUserRole.superadmin ||
-      UserSessionProvider.isNonTerritorialState(assignedState);
+      (UserSessionProvider.isNonTerritorialState(assignedState) &&
+          (assignedStateId == null || assignedStateId!.trim().isEmpty));
 
   /// Uppercase short role label for header badges.
   String get roleLabel {
@@ -337,15 +347,70 @@ class UserSessionProvider extends ChangeNotifier {
         teamType: teamType,
       );
 
+      String? assignedStateId;
       String? assignedState;
       if (resolvedRole != AppUserRole.admin &&
           resolvedRole != AppUserRole.superadmin) {
+        final rawStateIdVal = firestoreUserData?['assigned_state_id'];
+        final fStateId = rawStateIdVal is DocumentReference
+            ? rawStateIdVal.id.trim()
+            : (rawStateIdVal?.toString().trim() ?? '');
+        final rStateId = renomUser?.assignedStateId.trim() ?? '';
+        final candidateStateId = fStateId.isNotEmpty ? fStateId : rStateId;
+        if (!isNonTerritorialState(candidateStateId)) {
+          assignedStateId = candidateStateId;
+        }
+
         final fState = firestoreUserData?['assigned_state']?.toString().trim();
         final rState = renomUser?.assignedState.trim();
         final candidate = (fState != null && fState.isNotEmpty) ? fState : rState;
-        if (!isNonTerritorialState(candidate)) {
+        if (assignedStateId != null) {
+          final resolvedFromCache = CanonicalSchema.readStateName({
+            CanonicalSchema.stateId: assignedStateId,
+            if (candidate != null && !isNonTerritorialState(candidate))
+              CanonicalSchema.stateName: candidate,
+          }).trim();
+          if (!isNonTerritorialState(resolvedFromCache)) {
+            assignedState = resolvedFromCache;
+          }
+        }
+        if (assignedState == null && !isNonTerritorialState(candidate)) {
           assignedState = candidate!.trim();
         }
+      }
+
+      final assignedSiteIds = <String>[];
+      void addSiteIdCandidate(dynamic rawVal) {
+        if (rawVal == null) return;
+        if (rawVal is DocumentReference) {
+          final id = rawVal.id.trim();
+          if (id.isNotEmpty && !assignedSiteIds.contains(id)) {
+            assignedSiteIds.add(id);
+          }
+          return;
+        }
+        if (rawVal is Iterable) {
+          for (final item in rawVal) {
+            addSiteIdCandidate(item);
+          }
+          return;
+        }
+        final s = rawVal.toString().trim();
+        if (s.isEmpty || s.toLowerCase() == 'all' || s.toLowerCase() == 'null') {
+          return;
+        }
+        for (final part in s.split(',')) {
+          final clean = part.trim();
+          if (clean.isNotEmpty && !assignedSiteIds.contains(clean)) {
+            assignedSiteIds.add(clean);
+          }
+        }
+      }
+
+      addSiteIdCandidate(firestoreUserData?['assigned_site_ids']);
+      addSiteIdCandidate(firestoreUserData?['assigned_site_id']);
+      if (assignedSiteIds.isEmpty && renomUser != null) {
+        addSiteIdCandidate(renomUser.assignedSiteIds);
       }
 
       final assignedSites = <String>[];
@@ -370,10 +435,23 @@ class UserSessionProvider extends ChangeNotifier {
         }
       }
 
-      addSiteCandidate(firestoreUserData?['assigned_sites']);
-      addSiteCandidate(firestoreUserData?['assigned_site']);
-      if (assignedSites.isEmpty) {
-        addSiteCandidate(renomUser?.assignedSite);
+      final resolvedSitesFromIds = assignedSiteIds
+          .map((id) =>
+              CanonicalSchema.readSiteName({CanonicalSchema.siteId: id}).trim())
+          .where((name) => name.isNotEmpty)
+          .toList();
+      if (assignedSiteIds.isNotEmpty &&
+          resolvedSitesFromIds.length == assignedSiteIds.length) {
+        addSiteCandidate(resolvedSitesFromIds);
+      } else {
+        addSiteCandidate(firestoreUserData?['assigned_sites']);
+        addSiteCandidate(firestoreUserData?['assigned_site']);
+        if (assignedSites.isEmpty) {
+          addSiteCandidate(resolvedSitesFromIds);
+        }
+        if (assignedSites.isEmpty) {
+          addSiteCandidate(renomUser?.assignedSite);
+        }
       }
 
       final AppWorkspaceMode effectiveMode;
@@ -404,7 +482,9 @@ class UserSessionProvider extends ChangeNotifier {
         username: username,
         role: resolvedRole,
         assignedState: assignedState,
+        assignedStateId: assignedStateId,
         assignedSites: assignedSites,
+        assignedSiteIds: assignedSiteIds,
         teamType: teamType,
         roleDisplay: roleDisplay,
         workspaceMode: effectiveMode,

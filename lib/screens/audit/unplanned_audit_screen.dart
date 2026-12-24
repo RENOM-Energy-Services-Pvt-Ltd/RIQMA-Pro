@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../services/audit_manager.dart';
 import '../../services/renom_master_data_service.dart';
+import '../../utils/canonical_schema.dart';
 import '../../widgets/searchable_dropdown.dart';
 import '../audit_main_categories_screen.dart';
 
@@ -174,13 +175,39 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
       _selectedTurbineId = null;
 
       final siteDoc = _allSites.firstWhere((s) => s['id'] == siteId, orElse: () => {});
-      final siteName = siteDoc['site_name']?.toString() ?? siteDoc['name']?.toString() ?? '';
+      final siteName = CanonicalSchema.firstNonEmpty([
+        siteDoc['site_name'],
+        siteDoc['name'],
+      ], ignorePlaceholder: false);
       final siteRef = FirebaseFirestore.instance.collection('sites').doc(siteId);
 
       _visibleModels = _allModels.where((doc) {
+        final docModelId = doc['id']?.toString() ?? '';
+        final docModelName = CanonicalSchema.firstNonEmpty([
+          doc['turbine_model'],
+          doc['model_name'],
+          doc['name'],
+        ], ignorePlaceholder: false);
         // 1. Renom API: Match models that have turbines on this site
-        if (_allTurbines.any((t) => (t['site_name'] == siteName || t['site'] == siteName || t['site_id'] == siteId) &&
-                                    (t['model'] == doc['name'] || t['turbine_model'] == doc['name'] || t['model'] == doc['id']))) {
+        if (_allTurbines.any((t) {
+          final tSiteId = CanonicalSchema.readSiteId(t);
+          final tSiteName = CanonicalSchema.firstNonEmpty([
+            t['site_name'],
+            t['site'],
+          ], ignorePlaceholder: false);
+          final siteMatches = (tSiteId.isNotEmpty && tSiteId == siteId) ||
+              (siteName.isNotEmpty && tSiteName == siteName);
+          if (!siteMatches) return false;
+          final tModelId = CanonicalSchema.readTurbineModelId(t);
+          final tModelName = CanonicalSchema.firstNonEmpty([
+            t['turbine_model'],
+            t['model'],
+            t['model_name'],
+          ], ignorePlaceholder: false);
+          return (tModelId.isNotEmpty && tModelId == docModelId) ||
+              (docModelName.isNotEmpty && tModelName == docModelName) ||
+              (docModelId.isNotEmpty && tModelName == docModelId);
+        })) {
           return true;
         }
 
@@ -211,14 +238,37 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
       _selectedTurbineId = null;
 
       final siteDoc = _allSites.firstWhere((s) => s['id'] == _selectedSiteId, orElse: () => {});
-      final siteName = siteDoc['site_name']?.toString() ?? siteDoc['name']?.toString() ?? '';
+      final siteName = CanonicalSchema.firstNonEmpty([
+        siteDoc['site_name'],
+        siteDoc['name'],
+      ], ignorePlaceholder: false);
       final modelDoc = _allModels.firstWhere((m) => m['id'] == modelId, orElse: () => {});
-      final modelName = modelDoc['name']?.toString() ?? modelDoc['turbine_model']?.toString() ?? modelId;
+      final modelName = CanonicalSchema.firstNonEmpty([
+        modelDoc['turbine_model'],
+        modelDoc['model_name'],
+        modelDoc['name'],
+        modelId,
+      ], ignorePlaceholder: false);
       final modelRef = FirebaseFirestore.instance.collection('turbinemodel').doc(modelId);
 
       _visibleTurbines = _allTurbines.where((doc) {
-        final matchesSite = (doc['site_name'] == siteName || doc['site'] == siteName || doc['site_id'] == _selectedSiteId);
-        final matchesModel = (doc['model'] == modelName || doc['turbine_model'] == modelName || doc['model'] == modelId || doc['turbine_model'] == modelId);
+        final dSiteId = CanonicalSchema.readSiteId(doc);
+        final dSiteName = CanonicalSchema.firstNonEmpty([
+          doc['site_name'],
+          doc['site'],
+        ], ignorePlaceholder: false);
+        final matchesSite = (dSiteId.isNotEmpty && dSiteId == _selectedSiteId) ||
+            (siteName.isNotEmpty && dSiteName == siteName);
+
+        final dModelId = CanonicalSchema.readTurbineModelId(doc);
+        final dModelName = CanonicalSchema.firstNonEmpty([
+          doc['turbine_model'],
+          doc['model'],
+          doc['model_name'],
+        ], ignorePlaceholder: false);
+        final matchesModel = (dModelId.isNotEmpty && dModelId == modelId) ||
+            (modelName.isNotEmpty && dModelName == modelName) ||
+            dModelName == modelId;
         if (matchesSite && matchesModel) return true;
 
         final sRef = doc['site_ref'] as DocumentReference?;
@@ -259,21 +309,57 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
     final turbineDoc = _allTurbines.firstWhere((doc) => doc['id'] == _selectedTurbineId);
     final stateDoc = _allStates.firstWhere((doc) => doc['id'] == _selectedStateId);
 
-    final siteName = siteDoc['site_name']?.toString() ?? siteDoc['name']?.toString() ?? 'Unknown Site';
-    final turbineName = turbineDoc['turbine_name']?.toString() ?? turbineDoc['name']?.toString() ?? turbineDoc['turbine_id']?.toString() ?? 'Unknown Turbine';
-    final stateName = stateDoc['state']?.toString() ?? stateDoc['name']?.toString() ?? 'Unknown State';
-    final modelName = modelDoc['turbine_model']?.toString() ?? modelDoc['name']?.toString() ?? 'Unknown Model';
+    final siteId = CanonicalSchema.firstNonEmpty([
+      siteDoc['id'],
+      _selectedSiteId,
+    ], ignorePlaceholder: false);
+    final modelId = CanonicalSchema.firstNonEmpty([
+      modelDoc['id'],
+      _selectedModelId,
+    ], ignorePlaceholder: false);
+    final turbineId = CanonicalSchema.firstNonEmpty([
+      turbineDoc['id'],
+      _selectedTurbineId,
+    ], ignorePlaceholder: false);
+    final stateId = CanonicalSchema.firstNonEmpty([
+      stateDoc['id'],
+      _selectedStateId,
+    ], ignorePlaceholder: false);
+
+    final siteName = CanonicalSchema.firstNonEmpty([
+      siteDoc['site_name'],
+      siteDoc['name'],
+      'Unknown Site',
+    ], ignorePlaceholder: false);
+    final turbineName = CanonicalSchema.firstNonEmpty([
+      turbineDoc['turbine_name'],
+      turbineDoc['name'],
+      turbineDoc['turbine_id'],
+      'Unknown Turbine',
+    ], ignorePlaceholder: false);
+    final stateName = CanonicalSchema.firstNonEmpty([
+      stateDoc['state_name'],
+      stateDoc['state'],
+      stateDoc['name'],
+      'Unknown State',
+    ], ignorePlaceholder: false);
+    final modelName = CanonicalSchema.firstNonEmpty([
+      modelDoc['turbine_model'],
+      modelDoc['model_name'],
+      modelDoc['name'],
+      'Unknown Model',
+    ], ignorePlaceholder: false);
 
     // Save Draft Metadata
-    final unplannedDraftId = 'unplanned_${turbineDoc['id']}';
+    final unplannedDraftId = 'unplanned_$turbineId';
     await AuditManager.instance.saveDraftMetadata(
       draftId: unplannedDraftId,
-      siteId: siteDoc['id'].toString(),
+      siteId: siteId,
       siteName: siteName,
-      turbineId: turbineDoc['id'].toString(),
+      turbineId: turbineId,
       turbineName: turbineName,
       stateName: stateName,
-      modelId: modelDoc['id'].toString(),
+      modelId: modelId,
       modelName: modelName,
       planId: 'unplanned',
       auditorId: FirebaseAuth.instance.currentUser?.uid,
@@ -281,13 +367,17 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
 
     if (!mounted) return;
 
-    final DocumentReference modelRef = (modelDoc['reference'] is DocumentReference)
-        ? modelDoc['reference'] as DocumentReference<Object?>
-        : FirebaseFirestore.instance.collection('turbinemodel').doc(modelDoc['id'].toString());
+    final stateRef = (stateDoc['reference'] is DocumentReference)
+        ? stateDoc['reference'] as DocumentReference<Object?>
+        : FirebaseFirestore.instance.collection('states').doc(stateId);
 
-    final DocumentReference siteRef = (siteDoc['reference'] is DocumentReference)
+    final modelRef = (modelDoc['reference'] is DocumentReference)
+        ? modelDoc['reference'] as DocumentReference<Object?>
+        : FirebaseFirestore.instance.collection('turbinemodel').doc(modelId);
+
+    final siteRef = (siteDoc['reference'] is DocumentReference)
         ? siteDoc['reference'] as DocumentReference<Object?>
-        : FirebaseFirestore.instance.collection('sites').doc(siteDoc['id'].toString());
+        : FirebaseFirestore.instance.collection('sites').doc(siteId);
 
     await Navigator.push(
       context,
@@ -297,9 +387,22 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
           turbineName: turbineName,
           turbineModelRef: modelRef,
           siteRef: siteRef,
-          siteId: siteDoc['id'].toString(),
-          turbineId: turbineDoc['id'].toString(),
+          siteId: siteId,
+          turbineId: turbineId,
           stateName: stateName,
+          planData: <String, dynamic>{
+            'state_id': stateId,
+            'state_name': stateName,
+            'state_ref': stateRef,
+            'site_id': siteId,
+            'site_name': siteName,
+            'site_ref': siteRef,
+            'turbine_model_id': modelId,
+            'turbine_model': modelName,
+            'turbinemodel_ref': modelRef,
+            'turbine_id': turbineId,
+            'turbine_name': turbineName,
+          },
         ),
       ),
     );
@@ -538,18 +641,69 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
                               return;
                             }
 
+                            final draftSiteId = CanonicalSchema.firstNonEmpty([
+                              siteDoc['id'],
+                              _draftData!['siteId'],
+                            ], ignorePlaceholder: false);
+                            final draftModelId = CanonicalSchema.firstNonEmpty([
+                              modelDoc['id'],
+                              _draftData!['modelId'],
+                            ], ignorePlaceholder: false);
+                            final draftTurbineId = (_draftData!['turbineId'] ?? '').toString().trim();
+                            final draftStateName = (_draftData!['stateName'] ?? '').toString().trim();
+                            var draftStateId = CanonicalSchema.readStateId(siteDoc);
+                            if (draftStateId.isEmpty && draftStateName.isNotEmpty) {
+                              final matchedState = _allStates.firstWhere(
+                                (s) =>
+                                    (s['state']?.toString().trim().toLowerCase() ==
+                                        draftStateName.toLowerCase()) ||
+                                    (s['state_name']?.toString().trim().toLowerCase() ==
+                                        draftStateName.toLowerCase()) ||
+                                    (s['name']?.toString().trim().toLowerCase() ==
+                                        draftStateName.toLowerCase()),
+                                orElse: () => {},
+                              );
+                              draftStateId = (matchedState['id'] ?? '').toString().trim();
+                            }
+
+                            final siteRef = (siteDoc['reference'] is DocumentReference)
+                                ? siteDoc['reference'] as DocumentReference<Object?>
+                                : FirebaseFirestore.instance.collection('sites').doc(draftSiteId);
+                            final modelRef = (modelDoc['reference'] is DocumentReference)
+                                ? modelDoc['reference'] as DocumentReference<Object?>
+                                : FirebaseFirestore.instance.collection('turbinemodel').doc(draftModelId);
+
                             await Navigator.push(
                               context,
                               MaterialPageRoute<void>(
                                 builder: (context) => AuditMainCategoriesScreen(
                                   siteName: _draftData!['siteName'] as String,
                                   turbineName: _draftData!['turbineName'] as String,
-                                  turbineModelRef:
-                                      modelDoc['reference'] as DocumentReference<Object?>,
-                                  siteRef: siteDoc['reference'] as DocumentReference<Object?>,
-                                  siteId: _draftData!['siteId'] as String,
-                                  turbineId: _draftData!['turbineId'] as String,
-                                  stateName: _draftData!['stateName'] as String,
+                                  turbineModelRef: modelRef,
+                                  siteRef: siteRef,
+                                  siteId: draftSiteId,
+                                  turbineId: draftTurbineId,
+                                  stateName: draftStateName,
+                                  planData: <String, dynamic>{
+                                    if (draftStateId.isNotEmpty) ...{
+                                      'state_id': draftStateId,
+                                      'state_ref': FirebaseFirestore.instance
+                                          .collection('states')
+                                          .doc(draftStateId),
+                                    },
+                                    'state_name': draftStateName,
+                                    'site_id': draftSiteId,
+                                    'site_name': _draftData!['siteName'],
+                                    'site_ref': siteRef,
+                                    'turbine_model_id': draftModelId,
+                                    'turbine_model': CanonicalSchema.firstNonEmpty([
+                                      modelDoc['turbine_model'],
+                                      modelDoc['name'],
+                                    ], ignorePlaceholder: false),
+                                    'turbinemodel_ref': modelRef,
+                                    'turbine_id': draftTurbineId,
+                                    'turbine_name': _draftData!['turbineName'],
+                                  },
                                 ),
                               ),
                             );
@@ -674,9 +828,14 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
                         ? null
                         : (value) => _onStateSelected(value),
                     items: _allStates.map((doc) {
+                      final label = CanonicalSchema.firstNonEmpty([
+                        doc['state_name'],
+                        doc['state'],
+                        doc['name'],
+                      ], ignorePlaceholder: false);
                       return SearchableDropdownItem<String>(
-                        value: doc['id'] as String,
-                        label: doc['state']?.toString() ?? 'N/A',
+                        value: doc['id'].toString(),
+                        label: label.isNotEmpty ? label : 'N/A',
                         icon: Icons.location_city,
                       );
                     }).toList(),
@@ -699,9 +858,14 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
                         ? null
                         : (value) => _onSiteSelected(value),
                     items: _visibleSites.map((doc) {
+                      final label = CanonicalSchema.firstNonEmpty([
+                        doc['site_name'],
+                        doc['site'],
+                        doc['name'],
+                      ], ignorePlaceholder: false);
                       return SearchableDropdownItem<String>(
-                        value: doc['id'] as String,
-                        label: doc['site_name']?.toString() ?? 'N/A',
+                        value: doc['id'].toString(),
+                        label: label.isNotEmpty ? label : 'N/A',
                         icon: Icons.business,
                       );
                     }).toList(),
@@ -724,9 +888,14 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
                         ? null
                         : (value) => _onModelSelected(value),
                     items: _visibleModels.map((doc) {
+                      final label = CanonicalSchema.firstNonEmpty([
+                        doc['turbine_model'],
+                        doc['model_name'],
+                        doc['name'],
+                      ], ignorePlaceholder: false);
                       return SearchableDropdownItem<String>(
-                        value: doc['id'] as String,
-                        label: doc['turbine_model']?.toString() ?? 'N/A',
+                        value: doc['id'].toString(),
+                        label: label.isNotEmpty ? label : 'N/A',
                         subtitle: doc['turbine_rating']?.toString(),
                         icon: Icons.settings,
                       );
@@ -750,11 +919,14 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
                         ? null
                         : (value) => setState(() => _selectedTurbineId = value),
                     items: _visibleTurbines.map((doc) {
+                      final label = CanonicalSchema.firstNonEmpty([
+                        doc['turbine_name'],
+                        doc['turbine_id'],
+                        doc['name'],
+                      ], ignorePlaceholder: false);
                       return SearchableDropdownItem<String>(
-                        value: doc['id'] as String,
-                        label: doc['turbine_id']?.toString() ??
-                            doc['name']?.toString() ??
-                            'N/A',
+                        value: doc['id'].toString(),
+                        label: label.isNotEmpty ? label : 'N/A',
                         icon: Icons.wind_power,
                       );
                     }).toList(),

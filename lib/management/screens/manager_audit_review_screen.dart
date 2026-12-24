@@ -317,7 +317,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                 compact: true,
               ),
               CleanStatusPill(
-                label: 'On-Spot ${summary.onSpotClosedCount}',
+                label: 'Closure During Audit ${summary.onSpotClosedCount}',
                 tone: CleanBadgeTone.info,
                 compact: true,
               ),
@@ -453,7 +453,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
   ) {
     final filterLabels = <(_TaskViewFilter, String)>[
       (_TaskViewFilter.ncsOnly, 'NCs Only'),
-      (_TaskViewFilter.onSpotClosed, 'On-Spot Closed'),
+      (_TaskViewFilter.onSpotClosed, 'Closure During Audit'),
       (_TaskViewFilter.ok, 'OK'),
       (_TaskViewFilter.na, 'N/A'),
       (_TaskViewFilter.all, 'All'),
@@ -745,7 +745,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'CLOSED DURING AUDIT',
+                        'Closure During Audit',
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w800,
@@ -757,7 +757,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                         ),
                       ),
                       const CleanStatusPill(
-                        label: 'RESOLVED',
+                        label: 'Closed',
                         tone: CleanBadgeTone.approved,
                         compact: true,
                       ),

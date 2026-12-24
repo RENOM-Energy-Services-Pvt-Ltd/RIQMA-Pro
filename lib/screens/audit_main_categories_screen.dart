@@ -61,6 +61,8 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
   final Set<String> _modelDocIds = {};
   final Set<String> _allModelsDocIds = {};
   bool _isLoading = true; // Track loading state
+  bool _stream1Loaded = false;
+  bool _stream2Loaded = false;
   bool _isSubmitting = false; // Re-entrancy guard against double submission
 
   // Cached task IDs & calculated progress stats per category to load all cards together
@@ -120,6 +122,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         .snapshots()
         .listen((snapshot) {
       if (!mounted) return;
+      _stream1Loaded = true;
       _modelDocIds
         ..clear()
         ..addAll(snapshot.docs.map((d) => d.id));
@@ -138,14 +141,16 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         .snapshots()
         .listen((snapshot) {
       if (!mounted) return;
+      _stream2Loaded = true;
       _allModelsDocIds
         ..clear()
         ..addAll(snapshot.docs.map((d) => d.id));
       _mergeCategories(stream2Docs: snapshot.docs);
     }, onError: (Object e) {
       debugPrint('main_categories is_all_models query failed: $e');
+      _stream2Loaded = true;
       // Ensure loading state is cleared if this stream fails and no categories exist
-      if (mounted && _categories.isEmpty) setState(() => _isLoading = false);
+      if (mounted && _categories.isEmpty && _stream1Loaded) setState(() => _isLoading = false);
     });
   }
 
@@ -224,7 +229,9 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
       ..addAll(sorted);
 
     if (_categories.isEmpty) {
-      if (mounted) setState(() => _isLoading = false);
+      if (_stream1Loaded && _stream2Loaded && mounted) {
+        setState(() => _isLoading = false);
+      }
     } else {
       _loadAllCategoryStats();
     }
@@ -423,7 +430,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
     final finalData = <String, Map<String, dynamic>>{};
     allAnswers.forEach((key, value) {
       final map = Map<String, dynamic>.from(value as Map);
-      if (map['is_corrected'] == true) {
+      if (CanonicalSchema.isClosedDuringAudit(map)) {
         map['status'] = 'Not OK';
       }
       finalData[key] = map;
@@ -980,45 +987,126 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         }
       }
 
-      // Resolve State ID and Turbine Model Name
+      // Resolve State ID, Turbine Model Name, and Customer ID/Name
       var stateId = '';
       DocumentReference? stateRef;
       var turbineModelName = '';
+      var customerId = '';
+      var customerName = '';
+      final resolvedSiteId =
+          widget.siteRef.id.isNotEmpty ? widget.siteRef.id : widget.siteId;
 
       // Try getting from Plan Data first
       if (widget.planData != null) {
         if (widget.planData!['state_ref'] is DocumentReference) {
-           stateRef = widget.planData!['state_ref'] as DocumentReference;
-           stateId = stateRef.id;
+          stateRef = widget.planData!['state_ref'] as DocumentReference;
+          stateId = stateRef.id;
+        }
+        if (stateId.isEmpty) {
+          stateId = CanonicalSchema.readStateId(widget.planData!);
+        }
+        if (stateRef == null && stateId.isNotEmpty) {
+          stateRef = FirebaseFirestore.instance.collection('states').doc(stateId);
         }
         if (widget.planData!['turbine_model'] != null) {
-           turbineModelName = widget.planData!['turbine_model'] as String;
+          turbineModelName = widget.planData!['turbine_model'].toString();
+        }
+        customerId = CanonicalSchema.readCustomerId(widget.planData!);
+        customerName = CanonicalSchema.readCustomerName(widget.planData!);
+      }
+
+      // Check sites doc for customer_id/customer_name (and state_id/state_ref if missing)
+      try {
+        final siteDoc = await widget.siteRef
+            .get()
+            .timeout(const Duration(seconds: 6));
+        if (siteDoc.exists && siteDoc.data() is Map<String, dynamic>) {
+          final siteData = siteDoc.data() as Map<String, dynamic>;
+          if (stateId.isEmpty) {
+            if (siteData['state_ref'] is DocumentReference) {
+              stateRef = siteData['state_ref'] as DocumentReference;
+              stateId = stateRef.id;
+            } else {
+              stateId = CanonicalSchema.readStateId(siteData);
+              if (stateId.isNotEmpty) {
+                stateRef =
+                    FirebaseFirestore.instance.collection('states').doc(stateId);
+              }
+            }
+          }
+          if (customerId.isEmpty) {
+            customerId = CanonicalSchema.readCustomerId(siteData);
+          }
+          if (customerName.isEmpty) {
+            customerName = CanonicalSchema.readCustomerName(siteData);
+          }
+        }
+      } catch (e) {
+        debugPrint('Error fetching site details: $e');
+      }
+
+      // Fall back to customers collection query by site_id (or direct customer doc)
+      if (customerId.isEmpty || customerName.isEmpty) {
+        try {
+          if (customerId.isNotEmpty && customerName.isEmpty) {
+            final custDoc = await FirebaseFirestore.instance
+                .collection('customers')
+                .doc(customerId)
+                .get()
+                .timeout(const Duration(seconds: 6));
+            if (custDoc.exists && custDoc.data() != null) {
+              final cData = custDoc.data()!;
+              customerName = CanonicalSchema.firstNonEmpty([
+                cData['customer_name'],
+                cData['customer'],
+                cData['name'],
+              ], ignorePlaceholder: false);
+            }
+          }
+          if ((customerId.isEmpty || customerName.isEmpty) &&
+              resolvedSiteId.isNotEmpty) {
+            final custSnap = await FirebaseFirestore.instance
+                .collection('customers')
+                .where('site_id', isEqualTo: resolvedSiteId)
+                .limit(1)
+                .get()
+                .timeout(const Duration(seconds: 6));
+            if (custSnap.docs.isNotEmpty) {
+              final cDoc = custSnap.docs.first;
+              final cData = cDoc.data();
+              if (customerId.isEmpty) {
+                customerId = cDoc.id;
+              }
+              if (customerName.isEmpty) {
+                customerName = CanonicalSchema.firstNonEmpty([
+                  cData['customer_name'],
+                  cData['customer'],
+                  cData['name'],
+                ], ignorePlaceholder: false);
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint('Error fetching customer details: $e');
         }
       }
 
-      // Fetch if missing
-      if (stateId.isEmpty || turbineModelName.isEmpty) {
+      if (turbineModelName.isEmpty) {
         try {
-           if (stateId.isEmpty) {
-             final siteDoc = await widget.siteRef.get();
-             if (siteDoc.exists) {
-               final data = siteDoc.data() as Map<String, dynamic>;
-                if (data['state_ref'] is DocumentReference) {
-                  stateRef = data['state_ref'] as DocumentReference;
-                  stateId = stateRef.id;
-                }
-             }
-           }
-           
-           if (turbineModelName.isEmpty) {
-             final modelDoc = await widget.turbineModelRef.get();
-             if (modelDoc.exists) {
-               final data = modelDoc.data() as Map<String, dynamic>;
-               turbineModelName = (data['turbine_model'] as String?) ?? 'Unknown Model';
-             }
-           }
+          final modelDoc = await widget.turbineModelRef
+              .get()
+              .timeout(const Duration(seconds: 6));
+          if (modelDoc.exists) {
+            final data = modelDoc.data() as Map<String, dynamic>;
+            turbineModelName = CanonicalSchema.firstNonEmpty([
+              data['turbine_model'],
+              data['model_name'],
+              data['name'],
+              'Unknown Model',
+            ], ignorePlaceholder: false);
+          }
         } catch (e) {
-          debugPrint('Error fetching additional audit details: $e');
+          debugPrint('Error fetching turbine model details: $e');
         }
       }
 
@@ -1069,6 +1157,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
       // authoritatively on Web after Manager Approval via NCService).
       for (final taskId in finalData.keys) {
         final taskData = finalData[taskId]!;
+        taskData['task_id'] ??= taskId;
         final existingCat = taskData['main_category_name']?.toString().trim() ?? '';
         if (existingCat.isEmpty || existingCat == 'Unknown') {
           try {
@@ -1081,6 +1170,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
               final taskInfo = taskDoc.data()!;
               final subCategoryRef = taskInfo['sub_categories_ref'] as DocumentReference?;
               if (subCategoryRef != null) {
+                taskData['sub_category_id'] ??= subCategoryRef.id;
                 final subCategoryDoc = await subCategoryRef
                     .get()
                     .timeout(const Duration(seconds: 4));
@@ -1092,6 +1182,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
                   final mainCategoryRef =
                       subCategoryDoc.get('main_categories_ref') as DocumentReference?;
                   if (mainCategoryRef != null) {
+                    taskData['main_category_id'] ??= mainCategoryRef.id;
                     final mainCategoryDoc = await mainCategoryRef
                         .get()
                         .timeout(const Duration(seconds: 4));
@@ -1107,18 +1198,28 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         }
       }
 
+      final sanitizedAuditData = CanonicalSchema.sanitizeAuditDataForSave(finalData);
+      for (final entry in sanitizedAuditData.entries) {
+        final val = entry.value;
+        if (val is Map<String, dynamic>) {
+          val['task_id'] ??= entry.key;
+        }
+      }
+
       final auditPayload = <String, dynamic>{
         // 1. Core Levels (Schema-Hardened)
         'state_id': stateId,
         'state_name': resolvedStateName,
         'state_ref': stateRef,
-        'site_id': widget.siteRef.id,
+        'site_id': resolvedSiteId,
         'site_name': widget.siteName,
         'site_ref': widget.siteRef,
         'turbine_model_id': widget.turbineModelRef.id,
         'turbine_model_name': turbineModelName,
         'turbinemodel_ref': widget.turbineModelRef,
         'turbine_id': widget.turbineId, // Schema Hardening: was missing
+        'customer_id': customerId,
+        'customer_name': customerName,
 
         // 2. Existing Data & Canonical IDs / Paths
         'site': widget.siteName,
@@ -1134,10 +1235,9 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         'auditor_id': auditorId,
         'auditor_name': auditorName,
         'auditor_email': auditorEmail,
-        'audit_data': finalData,
+        'audit_data': sanitizedAuditData,
         // Data Enrichment for Web Dashboard Compatibility
         'wtg_rating': '',
-        'customer_name': '',
         'commissioning_date': null,
         'date_of_take_over': null,
         'plan_date_maintenance': null,

@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../services/activity_log_service.dart';
 import '../services/renom_auth_service.dart';
+import '../utils/canonical_schema.dart';
 import '../widgets/searchable_dropdown.dart';
 
 class AddPlanningScreen extends StatefulWidget {
@@ -31,6 +32,7 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
   String? _selectedSiteName;
   String? _selectedModelId;
   String? _selectedModelName;
+  String? _profileName;
   
   bool _isStateLocked = false;
 
@@ -65,12 +67,22 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
         final userDoc = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
         if (userDoc.exists) {
           final data = userDoc.data() as Map<String, dynamic>;
-          final fState = data['assigned_state']?.toString().trim();
-          if (fState != null && fState.isNotEmpty && fState.toLowerCase() != 'all') {
+          final fName = data['name']?.toString().trim();
+          if (fName != null && fName.isNotEmpty) {
+            _profileName = fName;
+          }
+          final fState = CanonicalSchema.firstNonEmpty([
+            data['assigned_state'],
+            data['assigned_state_name'],
+          ], ignorePlaceholder: false);
+          if (fState.isNotEmpty && fState.toLowerCase() != 'all') {
             assignedStateName ??= fState;
           }
-          final fId = data['assigned_state_id']?.toString().trim();
-          if (fId != null && fId.isNotEmpty) {
+          final fId = CanonicalSchema.readStateId({
+            ...data,
+            'state_id': data['assigned_state_id'],
+          });
+          if (fId.isNotEmpty) {
             assignedStateId = fId;
           }
         }
@@ -163,8 +175,8 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
         if (renomUser.docId.isNotEmpty) {
           auditorId = renomUser.docId;
         }
-      } else if (user.email == '2164@renom.com') {
-        actualName = 'Ankit Kumawat';
+      } else if (_profileName != null && _profileName!.isNotEmpty) {
+        actualName = _profileName!;
       } else if (user.displayName != null && user.displayName!.isNotEmpty) {
         actualName = user.displayName!;
       } else {
@@ -175,6 +187,7 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
       await FirebaseFirestore.instance.collection('planning_data').add({
         // 1. Auditor Details
         'auditor_id': auditorId,
+        'auditor_uids': [auditorId],
         'auditor_name': actualName,
         'auditors': [actualName],
 
@@ -183,13 +196,16 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
         'planned_date': Timestamp.fromDate(_plannedDate!),
 
         // 3. Location & References
+        'site_id': _selectedSiteId,
         'site_name': _selectedSiteName,
         'site_ref': FirebaseFirestore.instance.doc('/sites/$_selectedSiteId'),
         
+        'state_id': _selectedStateId,
         'state': _selectedStateName,
         'state_ref': FirebaseFirestore.instance.doc('/states/$_selectedStateId'),
 
         // 4. Turbine Details
+        'turbine_model_id': _selectedModelId,
         'turbine_model': _selectedModelName,
         'turbinemodel_ref': FirebaseFirestore.instance.doc('/turbinemodel/$_selectedModelId'),
         'number_of_turbines': 1,
@@ -334,9 +350,15 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
         
         final states = snapshot.data!.docs;
         final items = states.map((state) {
+          final data = state.data() as Map<String, dynamic>;
+          final label = CanonicalSchema.firstNonEmpty([
+            data['state_name'],
+            data['state'],
+            data['name'],
+          ], ignorePlaceholder: false);
           return SearchableDropdownItem<String>(
             value: state.id,
-            label: state.get('state') as String,
+            label: label.isNotEmpty ? label : 'Unknown State',
             icon: Icons.location_on_outlined,
           );
         }).toList();
@@ -352,11 +374,16 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
           onChanged: _isStateLocked 
               ? null 
               : (value) {
+                  final selectedDoc = states.firstWhere((doc) => doc.id == value);
+                  final selectedData = selectedDoc.data() as Map<String, dynamic>;
+                  final stateLabel = CanonicalSchema.firstNonEmpty([
+                    selectedData['state_name'],
+                    selectedData['state'],
+                    selectedData['name'],
+                  ], ignorePlaceholder: false);
                   setState(() {
                     _selectedStateId = value;
-                    _selectedStateName = states
-                        .firstWhere((doc) => doc.id == value)
-                        .get('state') as String?;
+                    _selectedStateName = stateLabel.isNotEmpty ? stateLabel : null;
                     _selectedSiteId = null;
                     _selectedSiteName = null;
                     _selectedModelId = null;
@@ -393,9 +420,15 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
         
         final sites = snapshot.data!.docs;
         final items = sites.map((site) {
+          final data = site.data() as Map<String, dynamic>;
+          final label = CanonicalSchema.firstNonEmpty([
+            data['site_name'],
+            data['site'],
+            data['name'],
+          ], ignorePlaceholder: false);
           return SearchableDropdownItem<String>(
             value: site.id,
-            label: site.get('site_name') as String,
+            label: label.isNotEmpty ? label : 'Unknown Site',
             icon: Icons.business_outlined,
           );
         }).toList();
@@ -408,9 +441,15 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
           prefixIcon: Icons.business_outlined,
           onChanged: (value) {
             final selectedDoc = sites.firstWhere((doc) => doc.id == value);
+            final selectedData = selectedDoc.data() as Map<String, dynamic>;
+            final siteLabel = CanonicalSchema.firstNonEmpty([
+              selectedData['site_name'],
+              selectedData['site'],
+              selectedData['name'],
+            ], ignorePlaceholder: false);
             setState(() {
               _selectedSiteId = value;
-              _selectedSiteName = selectedDoc.get('site_name') as String?;
+              _selectedSiteName = siteLabel.isNotEmpty ? siteLabel : null;
               _selectedModelId = null;
               _selectedModelName = null;
             });
@@ -470,18 +509,30 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
         if (filteredModels.length == 1 && _selectedModelId == null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
+              final modelData = filteredModels.first.data() as Map<String, dynamic>;
+              final modelLabel = CanonicalSchema.firstNonEmpty([
+                modelData['turbine_model'],
+                modelData['model_name'],
+                modelData['name'],
+              ], ignorePlaceholder: false);
               setState(() {
                 _selectedModelId = filteredModels.first.id;
-                _selectedModelName = filteredModels.first.get('turbine_model') as String?;
+                _selectedModelName = modelLabel.isNotEmpty ? modelLabel : null;
               });
             }
           });
         }
         
         final items = filteredModels.map((model) {
+          final modelData = model.data() as Map<String, dynamic>;
+          final label = CanonicalSchema.firstNonEmpty([
+            modelData['turbine_model'],
+            modelData['model_name'],
+            modelData['name'],
+          ], ignorePlaceholder: false);
           return SearchableDropdownItem<String>(
             value: model.id,
-            label: model.get('turbine_model') as String,
+            label: label.isNotEmpty ? label : 'Unknown Model',
             icon: Icons.wind_power_outlined,
           );
         }).toList();
@@ -494,9 +545,15 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
           prefixIcon: Icons.wind_power_outlined,
           onChanged: (value) {
             final selectedDoc = filteredModels.firstWhere((doc) => doc.id == value);
+            final modelData = selectedDoc.data() as Map<String, dynamic>;
+            final modelLabel = CanonicalSchema.firstNonEmpty([
+              modelData['turbine_model'],
+              modelData['model_name'],
+              modelData['name'],
+            ], ignorePlaceholder: false);
             setState(() {
               _selectedModelId = value;
-              _selectedModelName = selectedDoc.get('turbine_model') as String?;
+              _selectedModelName = modelLabel.isNotEmpty ? modelLabel : null;
             });
           },
         );

@@ -1,0 +1,3 @@
+{
+  "install": "sed -i 's/\\r$//' .agents/setup.sh && bash .agents/setup.sh"
+}

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_sticky_header/flutter_sticky_header.dart';
+import '../utils/canonical_schema.dart';
 import '../widgets/network_stability_dialog.dart';
 import '../widgets/photo_viewer_dialog.dart';
 
@@ -51,7 +52,7 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
     var correctedCount = 0;
 
     for (final entry in auditData.values) {
-      if (entry['is_corrected'] == true) correctedCount++;
+      if (CanonicalSchema.isClosedDuringAudit(entry)) correctedCount++;
 
       final status = entry['status'];
       if (status == 'OK') {
@@ -67,7 +68,7 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
     final grouped = <String, List<MapEntry<String, Map<String, dynamic>>>>{};
     for (final entry in auditData.entries) {
       final status = entry.value['status'];
-      final isCorrected = entry.value['is_corrected'] == true;
+      final isCorrected = CanonicalSchema.isClosedDuringAudit(entry.value);
       if (status == 'Not OK' || isCorrected) {
         final categoryName = entry.value['main_category_name']?.toString() ?? 'Uncategorized';
         grouped.putIfAbsent(categoryName, () => []).add(entry);
@@ -459,12 +460,16 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
   }
 
   Widget _buildNCCard(Map<String, dynamic> taskData) {
-    final title = taskData['question']?.toString() ?? 'Unknown Task';
-    final observation = taskData['observation']?.toString() ?? '';
-    final subStatus = taskData['sub_status']?.toString();
-    final isCorrected = taskData['is_corrected'] == true;
+    final checkpoint = CanonicalSchema.readCheckpoint(taskData);
+    final title = checkpoint.isNotEmpty ? checkpoint : 'Unknown Task';
+    final observation = CanonicalSchema.readObservation(taskData);
+    final rawSeverity = CanonicalSchema.readSeverity(taskData);
+    final severity = rawSeverity.isNotEmpty
+        ? CanonicalSchema.normalizeSeverityCode(rawSeverity, fallback: rawSeverity)
+        : null;
+    final isCorrected = CanonicalSchema.isClosedDuringAudit(taskData);
     final photos = (taskData['photos'] as List<dynamic>?) ?? [];
-    final subCategoryName = taskData['sub_category_name']?.toString() ?? '';
+    final subCategoryName = CanonicalSchema.readSubCategory(taskData);
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -559,19 +564,19 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  if (subStatus != null)
+                  if (severity != null)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: _getSeverityColor(subStatus).withValues(alpha: 0.15),
+                        color: _getSeverityColor(severity).withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
-                        subStatus,
+                        severity,
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
-                          color: _getSeverityColor(subStatus),
+                          color: _getSeverityColor(severity),
                         ),
                       ),
                     ),
@@ -587,7 +592,7 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.auto_awesome, size: 10, color: Colors.green.shade700), // OSC icon
+                          Icon(Icons.auto_awesome, size: 10, color: Colors.green.shade700), // Closure during audit icon
                           const SizedBox(width: 4),
                           Text(
                             'CLOSURE DURING AUDIT',

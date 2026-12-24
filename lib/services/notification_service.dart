@@ -124,17 +124,28 @@ class NotificationService {
   }
 
   /// Save FCM token to user's Firestore document.
-  /// Uses set+merge so it works even when fcmToken field is absent (new users,
-  /// reinstalled apps). Previously used .update() which threw an exception in
-  /// that case, silently preventing tokens from ever being saved.
+  /// Uses set+merge so it works even when fcm_token field is absent (new users,
+  /// reinstalled apps). Writes both `fcm_token` and `fcm_tokens` arrayUnion,
+  /// falling back if older Firestore rules reject `fcm_tokens`.
   Future<void> _saveTokenToFirestore(String token) async {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user != null) {
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(user.uid)
-            .set({'fcmToken': token}, SetOptions(merge: true));
+        final docRef =
+            FirebaseFirestore.instance.collection('users').doc(user.uid);
+        try {
+          await docRef.set({
+            'fcm_token': token,
+            'fcm_tokens': FieldValue.arrayUnion([token]),
+            'updated_at': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } on FirebaseException catch (e) {
+          if (e.code != 'permission-denied') rethrow;
+          await docRef.set({
+            'fcm_token': token,
+            'updated_at': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        }
         debugPrint('NotificationService: Token saved to Firestore');
       }
     } catch (e) {

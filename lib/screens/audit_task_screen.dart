@@ -160,8 +160,9 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
   // Cache for reference names: { 'referenceId': 'Reference Name' }
   final Map<String, String> _referenceNames = {};
   
-  // Master data for Task 7
-  List<String> _rootCauses = [];
+  // Master data for Task 7 / NC categorization
+  List<Map<String, dynamic>> _rootCauses = [];
+  List<Map<String, String>> _ncCategories = [];
 
   @override
   void initState() {
@@ -170,6 +171,7 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
     _loadCachedReferences();
     _fetchReferences();
     _fetchRootCauses();
+    _fetchNcCategories();
   }
 
   Future<void> _loadCachedReferences() async {
@@ -194,17 +196,123 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
 
   Future<void> _fetchRootCauses() async {
     try {
-      final doc = await FirebaseFirestore.instance.collection('audit_configs').doc('root_causes').get();
+      final doc = await FirebaseFirestore.instance
+          .collection('audit_configs')
+          .doc('root_causes')
+          .get();
       if (doc.exists && mounted) {
         final data = doc.data();
-        if (data != null && data['values'] is List) {
-          setState(() {
-            _rootCauses = List<String>.from(data['values'] as List);
-          });
+        if (data != null) {
+          final parsed = <Map<String, dynamic>>[];
+          final items = data['items'];
+          if (items is List && items.isNotEmpty) {
+            for (final raw in items) {
+              if (raw is Map) {
+                final id = CanonicalSchema.firstNonEmpty([
+                  raw['id'],
+                  raw['root_cause_id'],
+                ], ignorePlaceholder: false);
+                final label = CanonicalSchema.firstNonEmpty([
+                  raw['label'],
+                  raw['name'],
+                ], ignorePlaceholder: false);
+                if (label.isNotEmpty) {
+                  if (id.isNotEmpty) {
+                    CanonicalSchema.registerMasterLabel('root_cause', id, label);
+                  }
+                  parsed.add({
+                    'id': id,
+                    'label': label,
+                    'is_material': raw['is_material'] == true,
+                  });
+                }
+              } else if (raw != null) {
+                final label = raw.toString().trim();
+                if (label.isNotEmpty) {
+                  parsed.add({
+                    'id': '',
+                    'label': label,
+                    'is_material': false,
+                  });
+                }
+              }
+            }
+          } else if (data['values'] is List) {
+            for (final raw in (data['values'] as List)) {
+              final label = (raw ?? '').toString().trim();
+              if (label.isNotEmpty) {
+                parsed.add({
+                  'id': '',
+                  'label': label,
+                  'is_material': false,
+                });
+              }
+            }
+          }
+          if (parsed.isNotEmpty) {
+            setState(() {
+              _rootCauses = parsed;
+            });
+          }
         }
       }
     } catch (e) {
       debugPrint('Error fetching root causes: $e');
+    }
+  }
+
+  Future<void> _fetchNcCategories() async {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('audit_configs')
+          .doc('nc_categories')
+          .get();
+      if (doc.exists && mounted) {
+        final data = doc.data();
+        if (data != null) {
+          final parsed = <Map<String, String>>[];
+          final items = data['items'];
+          if (items is List && items.isNotEmpty) {
+            for (final raw in items) {
+              if (raw is Map) {
+                final id = CanonicalSchema.firstNonEmpty([
+                  raw['id'],
+                  raw['nc_category_id'],
+                ], ignorePlaceholder: false);
+                final label = CanonicalSchema.firstNonEmpty([
+                  raw['name'],
+                  raw['label'],
+                ], ignorePlaceholder: false);
+                if (label.isNotEmpty) {
+                  if (id.isNotEmpty) {
+                    CanonicalSchema.registerMasterLabel('nc_category', id, label);
+                  }
+                  parsed.add({'id': id, 'label': label});
+                }
+              } else if (raw != null) {
+                final label = raw.toString().trim();
+                if (label.isNotEmpty) {
+                  parsed.add({'id': '', 'label': label});
+                }
+              }
+            }
+          } else if (data['values'] is List) {
+            for (final raw in (data['values'] as List)) {
+              final label = (raw ?? '').toString().trim();
+              if (label.isNotEmpty) {
+                parsed.add({'id': '', 'label': label});
+              }
+            }
+          }
+          if (parsed.isNotEmpty) {
+            setState(() {
+              _ncCategories = parsed;
+            });
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Error fetching NC categories: $e');
     }
   }
 
@@ -244,10 +352,12 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
       if (currentAnswer == null || currentAnswer['status'] == null) continue;
 
       final taskData = taskDoc.data() as Map<String, dynamic>;
-      if (taskData.containsKey('reference_ref') && taskData['reference_ref'] is DocumentReference) {
-        final refDoc = taskData['reference_ref'] as DocumentReference;
-        final refId = refDoc.id;
-        final refPath = refDoc.path;
+      final refId = CanonicalSchema.readReferenceId(taskData);
+      if (refId.isNotEmpty) {
+        final rawRef = taskData['reference_ref'];
+        final refPath = rawRef is DocumentReference
+            ? rawRef.path
+            : (rawRef?.toString().trim().isNotEmpty == true ? rawRef.toString().trim() : 'references/$refId');
         final resolvedName = _referenceNames[refId];
         if (resolvedName != null &&
             resolvedName.isNotEmpty &&
@@ -258,6 +368,8 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
             _updateAnswer(taskId, 'reference_name', resolvedName, shouldSetState: false);
             _updateAnswer(taskId, 'reference_id', refId, shouldSetState: false);
             _updateAnswer(taskId, 'reference_ref', refPath, shouldSetState: false);
+          } else if ((currentAnswer['reference_id'] ?? '').toString().trim().isEmpty) {
+            _updateAnswer(taskId, 'reference_id', refId, shouldSetState: false);
           }
         }
       }
@@ -272,7 +384,7 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
       AuditManager.instance.getAllAnswers().forEach((key, value) {
         if (value is Map) {
           final map = Map<String, dynamic>.from(value);
-          if (map['is_corrected'] == true && map['status'] != 'Not OK') {
+          if (CanonicalSchema.isClosedDuringAudit(map) && map['status'] != 'Not OK') {
             map['status'] = 'Not OK';
             AuditManager.instance.saveAnswer(key, map);
           }
@@ -292,11 +404,22 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
   }
 
   void _updateAnswer(String taskId, String key, dynamic value, {bool shouldSetState = true}) {
+    const removableWhenNull = <String>{
+      'closure_photo_local_path',
+      'closure_status',
+      'closure_workflow_stage',
+      'severity',
+      'sub_status',
+      'root_cause',
+      'root_cause_id',
+      'nc_category',
+      'nc_category_id',
+    };
     void applyMutation() {
       if (!auditData.containsKey(taskId)) {
         auditData[taskId] = {};
       }
-      if (value == null && (key == 'closure_photo_local_path' || key == 'closure_status')) {
+      if (value == null && removableWhenNull.contains(key)) {
         auditData[taskId]!.remove(key);
       } else if (key == 'closure_photo_local_path' && value.toString().isEmpty) {
         auditData[taskId]!.remove(key);
@@ -320,6 +443,10 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
     if (auditData[taskId] == null) return;
     
     var changed = false;
+    if (auditData[taskId]!['task_id'] != taskId) {
+      auditData[taskId]!['task_id'] = taskId;
+      changed = true;
+    }
     if (auditData[taskId]!['main_category_id'] != widget.mainCategoryRef.id) {
       auditData[taskId]!['main_category_id'] = widget.mainCategoryRef.id;
       changed = true;
@@ -425,7 +552,7 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
         return false;
       }
 
-      if (currentData?['sub_status'] == null) {
+      if (CanonicalSchema.readSeverity(currentData ?? const <String, dynamic>{}).isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Please select a severity level (Aobs, MCF, CF)'),
@@ -651,13 +778,10 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
                           final taskId = taskDoc.id;
 
                           // Resolve Reference Name safely without ever falling back to placeholder strings
-                          String? refId;
-                          if (taskData.containsKey('reference_ref') && taskData['reference_ref'] is DocumentReference) {
-                            refId = (taskData['reference_ref'] as DocumentReference).id;
-                          }
+                          final refId = CanonicalSchema.readReferenceId(taskData);
 
                           var referenceName = '';
-                          if (refId != null && _referenceNames.containsKey(refId)) {
+                          if (refId.isNotEmpty && _referenceNames.containsKey(refId)) {
                             referenceName = _referenceNames[refId]!;
                           } else {
                             final nativeRef = taskData['referenceoftask']?.toString().trim() ?? '';
@@ -674,6 +798,7 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
                             taskData: taskData,
                             referenceName: referenceName.isNotEmpty ? referenceName : 'N/A', // This is already prioritized in the parent via _referenceNames
                             rootCauses: _rootCauses,
+                            ncCategories: _ncCategories,
                             initialAnswer: auditData[taskId] ?? {},
                             onAnswerChanged: (key, value, {bool shouldSetState = true}) {
                               _updateAnswer(taskId, key, value, shouldSetState: shouldSetState);
@@ -686,10 +811,14 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
                                   _updateAnswer(taskId, 'reference_name', referenceName, shouldSetState: false);
                                 }
                               }
-                              if (refId != null && auditData[taskId]?['reference_id'] != refId) {
+                              if (refId.isNotEmpty && auditData[taskId]?['reference_id'] != refId) {
                                 _updateAnswer(taskId, 'reference_id', refId, shouldSetState: false);
                                 final refDoc = taskData['reference_ref'];
-                                final refPath = (refDoc is DocumentReference) ? refDoc.path : refDoc?.toString() ?? refId;
+                                final refPath = (refDoc is DocumentReference)
+                                    ? refDoc.path
+                                    : (refDoc?.toString().trim().isNotEmpty == true
+                                        ? refDoc.toString().trim()
+                                        : 'references/$refId');
                                 _updateAnswer(taskId, 'reference_ref', refPath, shouldSetState: false);
                               }
                             },
@@ -802,7 +931,8 @@ class TaskPageItem extends StatefulWidget {
   final String taskId;
   final Map<String, dynamic> taskData;
   final String referenceName;
-  final List<String> rootCauses;
+  final List<Map<String, dynamic>> rootCauses;
+  final List<Map<String, String>> ncCategories;
   final Map<String, dynamic> initialAnswer;
   final void Function(String key, dynamic value, {bool shouldSetState}) onAnswerChanged;
   final VoidCallback onCapturePhoto;
@@ -822,6 +952,7 @@ class TaskPageItem extends StatefulWidget {
     required this.onCapturePhoto,
     required this.onRemovePhoto,
     required this.turbineModelRef,
+    this.ncCategories = const <Map<String, String>>[],
     this.draftId,
     this.isPageScrolling,
     this.isTextEditing,
@@ -843,6 +974,8 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
   late FocusNode _closureRemarkFocusNode;
   String? _closurePhotoPath;
   String? _closureRootCause;
+  String? _closureRootCauseId;
+  String? _selectedNcCategory;
 
   @override
   bool get wantKeepAlive => true;
@@ -872,9 +1005,9 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     _closurePhotoPath = (localClosurePhoto != null && localClosurePhoto.isNotEmpty)
         ? localClosurePhoto
         : (existingClosurePhotos.isNotEmpty ? existingClosurePhotos.first : null);
-    _closureRootCause = widget.initialAnswer['root_cause'] as String?;
+    _resolveInitialDropdownValues();
 
-    _isClosureFormOpen = widget.initialAnswer['is_corrected'] == true ||
+    _isClosureFormOpen = CanonicalSchema.isClosedDuringAudit(widget.initialAnswer) ||
         _closureRemarkController.text.trim().isNotEmpty ||
         (_closurePhotoPath != null && _closurePhotoPath!.isNotEmpty);
 
@@ -888,6 +1021,42 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
         widget.onAnswerChanged('reference_name', widget.referenceName);
       }
     });
+  }
+
+  void _resolveInitialDropdownValues() {
+    final rcId = CanonicalSchema.readRootCauseId(widget.initialAnswer);
+    final rcLabel = CanonicalSchema.readRootCause(widget.initialAnswer);
+    _closureRootCauseId = rcId.isNotEmpty ? rcId : null;
+    if (rcId.isNotEmpty && widget.rootCauses.isNotEmpty) {
+      final match = widget.rootCauses.cast<Map<String, dynamic>?>().firstWhere(
+        (opt) => opt != null && opt['id']?.toString() == rcId,
+        orElse: () => null,
+      );
+      _closureRootCause = match?['label']?.toString() ?? (rcLabel.isNotEmpty ? rcLabel : null);
+    } else {
+      _closureRootCause = rcLabel.isNotEmpty ? rcLabel : null;
+    }
+
+    final ncId = CanonicalSchema.readNcCategoryId(widget.initialAnswer);
+    final ncLabel = CanonicalSchema.readNcCategory(widget.initialAnswer);
+    if (ncId.isNotEmpty && widget.ncCategories.isNotEmpty) {
+      final match = widget.ncCategories.cast<Map<String, String>?>().firstWhere(
+        (opt) => opt != null && opt['id'] == ncId,
+        orElse: () => null,
+      );
+      _selectedNcCategory = match?['label'] ?? (ncLabel.isNotEmpty ? ncLabel : null);
+    } else {
+      _selectedNcCategory = ncLabel.isNotEmpty ? ncLabel : null;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant TaskPageItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rootCauses != widget.rootCauses ||
+        oldWidget.ncCategories != widget.ncCategories) {
+      _resolveInitialDropdownValues();
+    }
   }
 
   @override
@@ -932,6 +1101,11 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     super.build(context);
     
     final status = widget.initialAnswer['status'];
+    final isClosedDuringAudit = CanonicalSchema.isClosedDuringAudit(widget.initialAnswer);
+    final rawSeverity = CanonicalSchema.readSeverity(widget.initialAnswer);
+    final currentSeverity = rawSeverity.isNotEmpty
+        ? CanonicalSchema.normalizeSeverityCode(rawSeverity, fallback: rawSeverity)
+        : '';
     final photos = List<String>.from((widget.initialAnswer['photos'] as List<dynamic>?) ?? []);
 
     return SingleChildScrollView(
@@ -985,7 +1159,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                           color: const Color(0xFF388E3C), // Sharp vibrant green
                           icon: Icons.check_circle_outline,
                           onTap: () {
-                            if (widget.initialAnswer['is_corrected'] == true) {
+                            if (isClosedDuringAudit) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text('This task has a Closure During Audit and remains "Not OK".'),
@@ -995,7 +1169,8 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                               );
                               return;
                             }
-                            widget.onAnswerChanged('status', 'OK');
+                            widget.onAnswerChanged('status', 'OK', shouldSetState: false);
+                            widget.onAnswerChanged('severity', null, shouldSetState: false);
                             widget.onAnswerChanged('sub_status', null);
                           },
                         ),
@@ -1015,7 +1190,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                                 onTap: () => widget.onAnswerChanged('status', 'Not OK'),
                               ),
                             ),
-                            if (widget.initialAnswer['is_corrected'] == true)
+                            if (isClosedDuringAudit)
                               Positioned(
                                 top: -6,
                                 right: -6,
@@ -1038,7 +1213,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                                       Icon(Icons.check, color: Colors.white, size: 8),
                                       SizedBox(width: 2),
                                       Text(
-                                        'Corrected',
+                                        'Closed',
                                         style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
                                       ),
                                     ],
@@ -1056,7 +1231,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                           color: Colors.grey.shade600, // Sleek grey
                           icon: Icons.do_not_disturb_alt,
                           onTap: () {
-                            if (widget.initialAnswer['is_corrected'] == true) {
+                            if (isClosedDuringAudit) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text('This task has a Closure During Audit and remains "Not OK".'),
@@ -1066,7 +1241,8 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                               );
                               return;
                             }
-                            widget.onAnswerChanged('status', 'NA');
+                            widget.onAnswerChanged('status', 'NA', shouldSetState: false);
+                            widget.onAnswerChanged('severity', null, shouldSetState: false);
                             widget.onAnswerChanged('sub_status', null);
                           },
                         ),
@@ -1080,10 +1256,13 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                         Expanded(
                           child: _buildStatusButton(
                             label: 'Aobs',
-                            isSelected: widget.initialAnswer['sub_status'] == 'Aobs',
+                            isSelected: currentSeverity == 'Aobs',
                             color: const Color(0xFF111827),
                             icon: Icons.warning_amber_rounded,
-                            onTap: () => widget.onAnswerChanged('sub_status', 'Aobs'),
+                            onTap: () {
+                              widget.onAnswerChanged('severity', 'Aobs', shouldSetState: false);
+                              widget.onAnswerChanged('sub_status', 'Aobs');
+                            },
                             compact: true,
                           ),
                         ),
@@ -1091,10 +1270,13 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                         Expanded(
                           child: _buildStatusButton(
                             label: 'MCF',
-                            isSelected: widget.initialAnswer['sub_status'] == 'MCF',
+                            isSelected: currentSeverity == 'MCF',
                             color: const Color(0xFF1565C0),
                             icon: Icons.info_outline,
-                            onTap: () => widget.onAnswerChanged('sub_status', 'MCF'),
+                            onTap: () {
+                              widget.onAnswerChanged('severity', 'MCF', shouldSetState: false);
+                              widget.onAnswerChanged('sub_status', 'MCF');
+                            },
                             compact: true,
                           ),
                         ),
@@ -1102,10 +1284,13 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                         Expanded(
                           child: _buildStatusButton(
                             label: 'CF',
-                            isSelected: widget.initialAnswer['sub_status'] == 'CF',
+                            isSelected: currentSeverity == 'CF',
                             color: const Color(0xFFD32F2F),
                             icon: Icons.error_outline,
-                            onTap: () => widget.onAnswerChanged('sub_status', 'CF'),
+                            onTap: () {
+                              widget.onAnswerChanged('severity', 'CF', shouldSetState: false);
+                              widget.onAnswerChanged('sub_status', 'CF');
+                            },
                             compact: true,
                           ),
                         ),
@@ -1266,12 +1451,21 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
           ),
           const SizedBox(height: 10),
 
+          // Optional NC Category Card (when Not OK & config loaded)
+          if (status == 'Not OK' && widget.ncCategories.isNotEmpty) ...[
+            _buildElectricCard(
+              sectionTitle: 'NC Category',
+              child: _buildNcCategoryDropdown(),
+            ),
+            const SizedBox(height: 10),
+          ],
+
           // Closure During Audit Card (Inline form on same page)
-          if (status == 'Not OK' || widget.initialAnswer['is_corrected'] == true) ...[
+          if (status == 'Not OK' || isClosedDuringAudit) ...[
             _buildElectricCard(
               sectionTitle: 'Closure During Audit',
-              tagColor: widget.initialAnswer['is_corrected'] == true ? Colors.green[700] : Colors.orange[800],
-              trailingHeader: widget.initialAnswer['is_corrected'] == true
+              tagColor: isClosedDuringAudit ? Colors.green[700] : Colors.orange[800],
+              trailingHeader: isClosedDuringAudit
                   ? Container(
                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                       decoration: BoxDecoration(
@@ -1702,12 +1896,64 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     return button;
   }
 
+  Widget _buildNcCategoryDropdown() {
+    final labels = widget.ncCategories
+        .map((c) => c['label'] ?? '')
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (_selectedNcCategory != null &&
+        _selectedNcCategory!.isNotEmpty &&
+        !labels.contains(_selectedNcCategory)) {
+      labels.add(_selectedNcCategory!);
+    }
+    return DropdownButtonFormField<String?>(
+      initialValue: _selectedNcCategory,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: 'Select NC Category (Optional)',
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
+        ),
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      ),
+      items: [
+        const DropdownMenuItem<String?>(
+          value: null,
+          child: Text('None / Select later'),
+        ),
+        ...labels.map((label) => DropdownMenuItem<String?>(
+              value: label,
+              child: Text(label),
+            )),
+      ],
+      onChanged: (val) {
+        String? matchedId;
+        if (val != null) {
+          final found = widget.ncCategories.cast<Map<String, String>?>().firstWhere(
+            (c) => c != null && c['label'] == val,
+            orElse: () => null,
+          );
+          matchedId = (found?['id']?.isNotEmpty == true) ? found!['id'] : null;
+        }
+        setState(() {
+          _selectedNcCategory = val;
+        });
+        widget.onAnswerChanged('nc_category', val, shouldSetState: false);
+        widget.onAnswerChanged('nc_category_id', matchedId);
+      },
+    );
+  }
+
   void _syncClosureAutoSave({bool shouldSetState = true}) {
     final remark = _closureRemarkController.text.trim();
     final photoPath = _closurePhotoPath;
     final hasPhoto = photoPath != null && photoPath.isNotEmpty;
     final isComplete = remark.isNotEmpty && hasPhoto;
-    final wasCorrected = widget.initialAnswer['is_corrected'] == true;
+    final wasCorrected = CanonicalSchema.isClosedDuringAudit(widget.initialAnswer);
 
     if (hasPhoto && !photoPath.startsWith('http')) {
       widget.onAnswerChanged('closure_photo_local_path', photoPath, shouldSetState: false);
@@ -1723,10 +1969,25 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     widget.onAnswerChanged('closure_remark', remark, shouldSetState: false);
     if (_closureRootCause != null) {
       widget.onAnswerChanged('root_cause', _closureRootCause, shouldSetState: false);
+      widget.onAnswerChanged(
+        'root_cause_id',
+        (_closureRootCauseId != null && _closureRootCauseId!.isNotEmpty)
+            ? _closureRootCauseId
+            : null,
+        shouldSetState: false,
+      );
     }
-    widget.onAnswerChanged('closure_status', isComplete ? 'Closed' : null, shouldSetState: false);
     if (isComplete) {
       widget.onAnswerChanged('status', 'Not OK', shouldSetState: false);
+      widget.onAnswerChanged('closed_during_audit', true, shouldSetState: false);
+      widget.onAnswerChanged('is_closed', true, shouldSetState: false);
+      widget.onAnswerChanged('closure_status', 'Closed', shouldSetState: false);
+      widget.onAnswerChanged('closure_workflow_stage', 'closed_approved', shouldSetState: false);
+    } else {
+      widget.onAnswerChanged('closed_during_audit', false, shouldSetState: false);
+      widget.onAnswerChanged('is_closed', false, shouldSetState: false);
+      widget.onAnswerChanged('closure_status', null, shouldSetState: false);
+      widget.onAnswerChanged('closure_workflow_stage', null, shouldSetState: false);
     }
     widget.onAnswerChanged(
       'is_corrected',
@@ -1842,26 +2103,64 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
             ),
             if (widget.rootCauses.isNotEmpty) ...[
               const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _closureRootCause,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: 'Root Cause',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
-                  ),
-                  filled: true,
-                  fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                ),
-                items: widget.rootCauses
-                    .map((cause) => DropdownMenuItem(value: cause, child: Text(cause)))
-                    .toList(),
-                onChanged: (val) {
-                  setState(() => _closureRootCause = val);
-                  _syncClosureAutoSave();
+              Builder(
+                builder: (context) {
+                  final rcLabels = widget.rootCauses
+                      .map((c) => c['label']?.toString() ?? '')
+                      .where((l) => l.isNotEmpty)
+                      .toList();
+                  if (_closureRootCause != null &&
+                      _closureRootCause!.isNotEmpty &&
+                      !rcLabels.contains(_closureRootCause)) {
+                    rcLabels.add(_closureRootCause!);
+                  }
+                  return DropdownButtonFormField<String?>(
+                    initialValue: _closureRootCause,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: 'Root Cause',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
+                      ),
+                      filled: true,
+                      fillColor: Colors.white,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None / Select later'),
+                      ),
+                      ...rcLabels.map(
+                        (cause) => DropdownMenuItem<String?>(
+                          value: cause,
+                          child: Text(cause),
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      String? matchedId;
+                      if (val != null) {
+                        final found = widget.rootCauses.cast<Map<String, dynamic>?>().firstWhere(
+                          (c) => c != null && c['label']?.toString() == val,
+                          orElse: () => null,
+                        );
+                        final idStr = found?['id']?.toString() ?? '';
+                        matchedId = idStr.isNotEmpty ? idStr : null;
+                      }
+                      setState(() {
+                        _closureRootCause = val;
+                        _closureRootCauseId = matchedId;
+                      });
+                      if (val == null) {
+                        widget.onAnswerChanged('root_cause', null, shouldSetState: false);
+                        widget.onAnswerChanged('root_cause_id', null, shouldSetState: false);
+                      }
+                      _syncClosureAutoSave();
+                    },
+                  );
                 },
               ),
             ],

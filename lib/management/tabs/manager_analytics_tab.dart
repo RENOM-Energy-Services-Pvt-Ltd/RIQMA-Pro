@@ -61,6 +61,11 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
     super.initState();
     _selectedFy = ManagerMisSyncService.getFinancialYearLabel(DateTime.now());
     _refreshMemoized();
+    ManagerAnalyticsService.preloadMasterLookups().then((_) {
+      if (mounted) {
+        setState(() {});
+      }
+    });
   }
 
   void _refreshMemoized() {
@@ -265,7 +270,7 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
               const SizedBox(width: 10),
               Expanded(
                 child: CleanMetricCard(
-                  label: 'On-Spot',
+                  label: 'Closure During Audit',
                   value: '${report.onSpotClosureRatePct}%',
                   subtext: '${report.onSpotClosedNcs} closed',
                   accentColor: AppDesignTokens.badgeColors(

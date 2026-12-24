@@ -37,6 +37,8 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
   final Set<String> _modelDocIds = {};
   final Set<String> _allModelsDocIds = {};
   bool _isLoading = true; // Track loading state
+  bool _stream1Loaded = false;
+  bool _stream2Loaded = false;
 
   // Cached task IDs & calculated progress stats per sub-category
   final Map<String, List<String>> _subCategoryTaskIds = {};
@@ -66,6 +68,7 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
         .snapshots()
         .listen((snapshot) {
       if (!mounted) return;
+      _stream1Loaded = true;
       _modelDocIds
         ..clear()
         ..addAll(snapshot.docs.map((d) => d.id));
@@ -85,14 +88,16 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
         .snapshots()
         .listen((snapshot) {
       if (!mounted) return;
+      _stream2Loaded = true;
       _allModelsDocIds
         ..clear()
         ..addAll(snapshot.docs.map((d) => d.id));
       _mergeSubCategories(stream2Docs: snapshot.docs);
     }, onError: (Object e) {
       debugPrint('sub_categories is_all_models query failed: $e');
+      _stream2Loaded = true;
       // Ensure loading state is cleared even if this stream fails
-      if (mounted && _subCategories.isEmpty) setState(() => _isLoading = false);
+      if (mounted && _subCategories.isEmpty && _stream1Loaded) setState(() => _isLoading = false);
     });
   }
 
@@ -183,7 +188,9 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
       ..addAll(sorted);
 
     if (_subCategories.isEmpty) {
-      if (mounted) setState(() => _isLoading = false);
+      if (_stream1Loaded && _stream2Loaded && mounted) {
+        setState(() => _isLoading = false);
+      }
     } else {
       _loadAllSubCategoryStats();
     }

@@ -266,11 +266,9 @@ class AuditSubmissionItem {
           question: CanonicalSchema.readCheckpoint(t).isNotEmpty
               ? CanonicalSchema.readCheckpoint(t)
               : 'Checkpoint',
-          mainCategory: CanonicalSchema.firstNonEmpty([
-            t['main_category_name'],
-            t[CanonicalSchema.category],
-            'General',
-          ]),
+          mainCategory: CanonicalSchema.readCategory(t).isNotEmpty
+              ? CanonicalSchema.readCategory(t)
+              : 'General',
           subCategory: CanonicalSchema.readSubCategory(t),
           status: status.isNotEmpty ? status : 'Pending',
           severity: isNotOk && rawSev.isNotEmpty
@@ -278,14 +276,14 @@ class AuditSubmissionItem {
               : (isNotOk ? 'Aobs' : ''),
           observation: CanonicalSchema.readObservation(t),
           remarks: (t['remarks'] ?? '').toString().trim(),
-          rootCause: (t[CanonicalSchema.rootCause] ?? '').toString().trim(),
-          actionPlan: (t[CanonicalSchema.actionPlan] ?? '').toString().trim(),
+          rootCause: CanonicalSchema.readRootCause(t),
+          actionPlan: CanonicalSchema.readActionPlan(t),
           ncCategory: CanonicalSchema.readNcCategory(t),
-          piStatus: (t['pi_status'] ?? '').toString().trim(),
+          piStatus: CanonicalSchema.readMaterialStatus(t),
           piNumber: (t['pi_number'] ?? '').toString().trim(),
-          referenceName: '',
+          referenceName: CanonicalSchema.readReferenceName(t),
           targetDate: CanonicalSchema.parseDate(t['target_date']),
-          isCorrected: t['is_corrected'] == true,
+          isCorrected: CanonicalSchema.isClosedDuringAudit(t),
           closureRemark: CanonicalSchema.readClosureRemark(t),
           photos: CanonicalSchema.readAuditPhotos(t),
           closurePhotos: CanonicalSchema.readClosurePhotos(t),
@@ -312,12 +310,15 @@ class AuditSubmissionItem {
       auditData: auditDataMap,
     );
 
-    final auditDate = CanonicalSchema.parseDate(data['timestamp']) ??
-        CanonicalSchema.parseDate(data['audit_date']) ??
-        CanonicalSchema.parseDate(data['actual_date_of_maintenance']) ??
-        CanonicalSchema.parseDate(data['actual_date_maintenance']) ??
-        CanonicalSchema.parseDate(data['completed_at']) ??
-        CanonicalSchema.parseDate(data['created_at']) ??
+    final auditDate = CanonicalSchema.readAuditDate(
+          data,
+          extraKeys: const [
+            'actual_date_of_maintenance',
+            'actual_date_maintenance',
+            'completed_at',
+          ],
+          preferTimestampFirst: true,
+        ) ??
         DateTime.now();
 
     final rawPmTeam = data['pm_team_members'] ?? data['pm_team'];
@@ -329,25 +330,16 @@ class AuditSubmissionItem {
         : (rawPmTeam?.toString().trim() ?? '');
 
     final rawPlanId = data['plan_id']?.toString().trim();
-    final resolvedSite = CanonicalSchema.firstNonEmpty([
-      data['site_name'],
-      data['site'],
-      'Unknown Site',
-    ]);
-    final directState =
-        CanonicalSchema.firstNonEmpty([data['state_name'], data['state']]);
+    final rawSite = CanonicalSchema.readSiteName(data);
+    final resolvedSite = rawSite.isNotEmpty ? rawSite : 'Unknown Site';
+    final directState = CanonicalSchema.readStateName(data);
     final resolvedState = directState.isNotEmpty
         ? directState
         : (siteToStateFallback[resolvedSite.toLowerCase()] ?? '');
 
-    final rawTurbine = CanonicalSchema.firstNonEmpty([
-      data['turbine_name'],
-      data['turbine'],
-      data['turbine_id'],
-      data['turbineId'],
-      'Unknown Turbine',
-    ]);
-    final resolvedTurbine = CanonicalSchema.resolveTurbineLabel(rawTurbine);
+    final rawTurbine = CanonicalSchema.readTurbineName(data);
+    final resolvedTurbine =
+        rawTurbine.isNotEmpty ? rawTurbine : 'Unknown Turbine';
 
     return AuditSubmissionItem(
       id: id,
@@ -355,21 +347,16 @@ class AuditSubmissionItem {
       raw: data,
       state: resolvedState,
       site: resolvedSite,
-      turbine: resolvedTurbine.isNotEmpty ? resolvedTurbine : rawTurbine,
-      turbineModel: CanonicalSchema.firstNonEmpty([
-        data['turbine_model'],
-        data['turbine_model_name'],
-        data['model'],
-        data['model_name'],
-      ]),
+      turbine: resolvedTurbine,
+      turbineModel: CanonicalSchema.readTurbineModel(data),
       turbineMake: (data['turbine_make'] ?? '').toString().trim(),
       ratingKw: CanonicalSchema.firstNonEmpty([
         data['wtg_rating'],
         data['rating_kw'],
         data['turbine_rating'],
       ]),
-      customerName: (data['customer_name'] ?? '').toString().trim(),
-      auditorId: (data['auditor_id'] ?? '').toString().trim(),
+      customerName: CanonicalSchema.readCustomerName(data),
+      auditorId: CanonicalSchema.readAuditorId(data),
       auditorName: CanonicalSchema.firstNonEmpty([
         data['auditor_name'],
         data['auditor_email'],
@@ -416,13 +403,13 @@ class ManagerAuditService {
   /// Shared singleton instance.
   static final ManagerAuditService instance = ManagerAuditService._();
 
+  static const int _maxBatchOps = 400;
+
   final Map<String, String> _siteToStateFallback = <String, String>{};
-  bool _lookupsLoaded = false;
 
   Future<void> _ensureLookupsLoaded() async {
-    if (_lookupsLoaded) return;
-    _lookupsLoaded = true;
-    await CanonicalSchema.preloadTurbineNames();
+    await CanonicalSchema.preloadMasterLookups();
+    if (_siteToStateFallback.isNotEmpty) return;
     try {
       final snap = await FirebaseFirestore.instance
           .collection('sites')
@@ -435,10 +422,7 @@ class ManagerAuditService {
           sData['name'],
           sData['site'],
         ]);
-        final stName = CanonicalSchema.firstNonEmpty([
-          sData['state_name'],
-          sData['state'],
-        ]);
+        final stName = CanonicalSchema.readStateName(sData);
         if (sName.isNotEmpty && stName.isNotEmpty) {
           _siteToStateFallback[sName.toLowerCase()] = stName;
         }
@@ -553,7 +537,7 @@ class ManagerAuditService {
     });
   }
 
-  /// Updates a single task's `admin_status` (`Approved` / `Correction`) and `admin_remarks`.
+  /// Updates a single task's `admin_status` (`approved` / `correction`) and `admin_remarks`.
   Future<void> updateTaskReviewMark({
     required String auditId,
     required String taskKey,
@@ -561,7 +545,7 @@ class ManagerAuditService {
     String? adminRemarks,
   }) async {
     final updates = <String, dynamic>{
-      'audit_data.$taskKey.admin_status': adminStatus,
+      'audit_data.$taskKey.admin_status': adminStatus.trim().toLowerCase(),
     };
     if (adminRemarks != null) {
       updates['audit_data.$taskKey.admin_remarks'] = adminRemarks.trim();
@@ -572,8 +556,8 @@ class ManagerAuditService {
         .update(updates);
   }
 
-  /// Approves an audit submission, syncs flattened NC records to `SQA RIQMA MIS`,
-  /// updates any linked `planning_data` record, logs activity, and notifies auditor.
+  /// Approves an audit submission, syncs flattened NC records to `SQA RIQMA MIS`
+  /// and `ncs`, updates any linked `planning_data` record, logs activity, and notifies auditor.
   Future<AuditScoreSummary> approveAudit({
     required AuditSubmissionItem item,
     required UserSession reviewer,
@@ -581,9 +565,10 @@ class ManagerAuditService {
     Map<String, ({String status, String remarks})>? taskReviewUpdates,
   }) async {
     final firestore = FirebaseFirestore.instance;
+    await CanonicalSchema.preloadMasterLookups(firestore: firestore);
     final docRef = firestore.collection('audit_submissions').doc(item.id);
 
-    // Prepare updated in-memory audit_data copy for accurate MIS sync
+    // Prepare updated in-memory audit_data copy for accurate MIS & NC sync
     final updatedRaw = Map<String, dynamic>.from(item.raw);
     final rawAuditData = updatedRaw['audit_data'];
     final auditDataCopy = rawAuditData is Map
@@ -593,14 +578,14 @@ class ManagerAuditService {
     final firestoreUpdates = <String, dynamic>{};
     if (taskReviewUpdates != null) {
       for (final entry in taskReviewUpdates.entries) {
-        firestoreUpdates['audit_data.${entry.key}.admin_status'] =
-            entry.value.status;
+        final normStatus = entry.value.status.trim().toLowerCase();
+        firestoreUpdates['audit_data.${entry.key}.admin_status'] = normStatus;
         firestoreUpdates['audit_data.${entry.key}.admin_remarks'] =
             entry.value.remarks;
         if (auditDataCopy[entry.key] is Map) {
           final taskCopy =
               Map<String, dynamic>.from(auditDataCopy[entry.key] as Map);
-          taskCopy['admin_status'] = entry.value.status;
+          taskCopy['admin_status'] = normStatus;
           taskCopy['admin_remarks'] = entry.value.remarks;
           auditDataCopy[entry.key] = taskCopy;
         }
@@ -617,7 +602,7 @@ class ManagerAuditService {
     final trimmedComment = (managerComment ?? '').trim();
     firestoreUpdates.addAll(<String, dynamic>{
       'status': 'approved',
-      'admin_status': 'Approved',
+      'admin_status': 'approved',
       'manager_status': 'approved',
       'manager_review_status': 'approved',
       'approved_by': reviewer.actorId,
@@ -634,6 +619,14 @@ class ManagerAuditService {
     });
 
     await docRef.update(firestoreUpdates);
+
+    await _syncNcsCollectionForAudit(
+      firestore: firestore,
+      auditDocRef: docRef,
+      item: item,
+      auditDocData: updatedRaw,
+      auditData: auditDataCopy,
+    );
 
     if (item.planId != null && item.planId!.isNotEmpty) {
       try {
@@ -662,20 +655,241 @@ class ManagerAuditService {
     );
 
     if (item.auditorId.isNotEmpty) {
+      final msg =
+          '${reviewer.name} approved your audit for ${item.turbine} (${item.site}).';
       try {
         await firestore.collection('notifications').add({
+          'targetUserId': item.auditorId,
           'recipient_id': item.auditorId,
           'title': 'Audit Approved',
-          'body':
-              '${reviewer.name} approved your audit for ${item.turbine} (${item.site}).',
-          'is_read': false,
+          'message': msg,
+          'body': msg,
+          'type': 'audit_approved',
+          'auditId': item.id,
           'link': item.id,
+          'isRead': false,
+          'is_read': false,
+          'timestamp': FieldValue.serverTimestamp(),
           'created_at': FieldValue.serverTimestamp(),
         });
       } catch (_) {}
     }
 
     return summary;
+  }
+
+  /// Upserts deterministic `ncs/{auditId}_{taskKey}` records for genuine `Not OK`
+  /// tasks and deletes stale `ncs/{auditId}_*` records changed to `OK`/`NA`.
+  Future<void> _syncNcsCollectionForAudit({
+    required FirebaseFirestore firestore,
+    required DocumentReference<Map<String, dynamic>> auditDocRef,
+    required AuditSubmissionItem item,
+    required Map<String, dynamic> auditDocData,
+    required Map<String, dynamic> auditData,
+  }) async {
+    final ncsCollection = firestore.collection('ncs');
+    final auditDt = CanonicalSchema.readAuditDate(
+          auditDocData,
+          extraKeys: const [
+            'actual_date_of_maintenance',
+            'actual_date_maintenance',
+            'completed_at',
+          ],
+          preferTimestampFirst: true,
+        ) ??
+        item.auditDate;
+
+    final stateId = CanonicalSchema.readStateId(auditDocData);
+    final siteId = CanonicalSchema.readSiteId(auditDocData);
+    final customerId = CanonicalSchema.readCustomerId(auditDocData);
+    final turbineId = CanonicalSchema.readTurbineRawId(auditDocData);
+    final turbineModelId = CanonicalSchema.readTurbineModelId(auditDocData);
+    final auditUniqueId = CanonicalSchema.readAuditUniqueId(auditDocData);
+    final storageBasePath = CanonicalSchema.readStorageBasePath(auditDocData);
+
+    final auditorId = CanonicalSchema.readAuditorId(auditDocData).isNotEmpty
+        ? CanonicalSchema.readAuditorId(auditDocData)
+        : item.auditorId;
+    final auditorEmail = CanonicalSchema.firstNonEmpty([
+      auditDocData['auditor_email'],
+    ]);
+    final auditorName = CanonicalSchema.firstNonEmpty([
+      auditDocData['auditor_name'],
+      auditorEmail,
+      item.auditorName,
+    ]);
+
+    final resolvedSite = CanonicalSchema.readSiteName(auditDocData);
+    final siteName = resolvedSite.isNotEmpty ? resolvedSite : item.site;
+    final resolvedState = CanonicalSchema.readStateName(auditDocData);
+    final stateName = resolvedState.isNotEmpty
+        ? resolvedState
+        : (item.state.isNotEmpty
+            ? item.state
+            : (_siteToStateFallback[siteName.toLowerCase()] ?? ''));
+    final resolvedTurbine = CanonicalSchema.readTurbineName(auditDocData);
+    final turbineName =
+        resolvedTurbine.isNotEmpty ? resolvedTurbine : item.turbine;
+    final resolvedModel = CanonicalSchema.readTurbineModel(auditDocData);
+    final turbineModel =
+        resolvedModel.isNotEmpty ? resolvedModel : item.turbineModel;
+
+    final targetNcDocs = <String, Map<String, dynamic>>{};
+
+    for (final entry in auditData.entries) {
+      if (entry.value is! Map) continue;
+      final task = Map<String, dynamic>.from(entry.value as Map);
+      if (!CanonicalSchema.isGenuineNcTask(task)) continue;
+
+      final taskKey = entry.key;
+      final docId = '${item.id}_$taskKey';
+
+      final isCda = CanonicalSchema.isClosedDuringAudit(task);
+      final workflowStage = CanonicalSchema.readWorkflowStage(task);
+
+      late final bool isClosed;
+      late final bool isCorrected;
+      late final String ncStatus;
+      late final String ncClosureStatus;
+      late final String ncWorkflowStage;
+
+      if (isCda) {
+        isClosed = true;
+        isCorrected = true;
+        ncStatus = 'closed';
+        ncClosureStatus = 'approved';
+        ncWorkflowStage = 'closed_approved';
+      } else if (workflowStage == 'closed_approved' ||
+          CanonicalSchema.isNcClosed(task)) {
+        isClosed = true;
+        isCorrected = true;
+        ncStatus = 'closed';
+        ncClosureStatus = 'approved';
+        ncWorkflowStage = 'closed_approved';
+      } else if (workflowStage == 'pending_site_incharge' ||
+          workflowStage == 'pending_auditor' ||
+          workflowStage == 'pending_manager') {
+        isClosed = false;
+        isCorrected = false;
+        ncStatus = 'pending_review';
+        ncClosureStatus = 'pending_review';
+        ncWorkflowStage = workflowStage;
+      } else {
+        isClosed = false;
+        isCorrected = false;
+        ncStatus = 'open';
+        ncClosureStatus = (workflowStage == 'rework_engineer' ||
+                workflowStage == 'rework_incharge')
+            ? 'rejected'
+            : 'open';
+        ncWorkflowStage = workflowStage;
+      }
+
+      final severity = ManagerMisSyncService.normalizeSeverity(
+        CanonicalSchema.readSeverity(task),
+      );
+      final category = CanonicalSchema.readCategory(task);
+      final resolvedCategory = category.isNotEmpty ? category : 'General';
+      final checkpoint = CanonicalSchema.readCheckpoint(task);
+      final closureDt = CanonicalSchema.readClosureDate(task) ??
+          (isCda ? auditDt : null);
+      final ncSortKey =
+          (task[CanonicalSchema.ncSortKey] ?? '').toString().trim();
+
+      targetNcDocs[docId] = <String, dynamic>{
+        'id': docId,
+        'audit_id': item.id,
+        'audit_ref': auditDocRef,
+        'audit_status': 'approved',
+        'task_key': taskKey,
+        CanonicalSchema.taskId: CanonicalSchema.readTaskId(task),
+        CanonicalSchema.auditUniqueId: auditUniqueId,
+        CanonicalSchema.ncUniqueId: CanonicalSchema.readNcUniqueId(task),
+        if (ncSortKey.isNotEmpty) CanonicalSchema.ncSortKey: ncSortKey,
+        if (storageBasePath.isNotEmpty)
+          CanonicalSchema.storageBasePath: storageBasePath,
+        CanonicalSchema.stateId: stateId,
+        CanonicalSchema.siteId: siteId,
+        CanonicalSchema.customerId: customerId,
+        CanonicalSchema.turbineId: turbineId,
+        CanonicalSchema.turbineModelId: turbineModelId,
+        CanonicalSchema.mainCategoryId: CanonicalSchema.readMainCategoryId(task),
+        CanonicalSchema.subCategoryId: CanonicalSchema.readSubCategoryId(task),
+        CanonicalSchema.referenceId: CanonicalSchema.readReferenceId(task),
+        CanonicalSchema.ncCategoryId: CanonicalSchema.readNcCategoryId(task),
+        CanonicalSchema.rootCauseId: CanonicalSchema.readRootCauseId(task),
+        CanonicalSchema.auditorId: auditorId,
+        'auditor_name': auditorName,
+        'auditor_email': auditorEmail,
+        CanonicalSchema.siteName: siteName,
+        CanonicalSchema.stateName: stateName,
+        CanonicalSchema.turbineName: turbineName,
+        CanonicalSchema.turbineModel: turbineModel,
+        CanonicalSchema.category: resolvedCategory,
+        CanonicalSchema.subCategory: CanonicalSchema.readSubCategory(task),
+        CanonicalSchema.ncCategory: CanonicalSchema.readNcCategory(task),
+        CanonicalSchema.referenceName: CanonicalSchema.readReferenceName(task),
+        CanonicalSchema.checkpoint:
+            checkpoint.isNotEmpty ? checkpoint : 'Checkpoint',
+        CanonicalSchema.observation: CanonicalSchema.readObservation(task),
+        CanonicalSchema.severity: severity,
+        'sub_status': severity,
+        CanonicalSchema.rootCause: CanonicalSchema.readRootCause(task),
+        CanonicalSchema.actionPlan: CanonicalSchema.readActionPlan(task),
+        CanonicalSchema.photos: CanonicalSchema.readAuditPhotos(task),
+        CanonicalSchema.closurePhotos: CanonicalSchema.readClosurePhotos(task),
+        CanonicalSchema.closureRemark: CanonicalSchema.readClosureRemark(task),
+        CanonicalSchema.closedDuringAudit: isCda,
+        CanonicalSchema.isClosed: isClosed,
+        'is_corrected': isCorrected,
+        'status': ncStatus,
+        'closure_status': ncClosureStatus,
+        CanonicalSchema.closureWorkflowStage: ncWorkflowStage,
+        CanonicalSchema.auditDate: Timestamp.fromDate(auditDt),
+        CanonicalSchema.closureDate:
+            closureDt != null ? Timestamp.fromDate(closureDt) : null,
+        'updated_at': FieldValue.serverTimestamp(),
+      };
+    }
+
+    final staleRefs = <DocumentReference<Map<String, dynamic>>>[];
+    try {
+      final snaps = await Future.wait<QuerySnapshot<Map<String, dynamic>>>([
+        ncsCollection.where('audit_id', isEqualTo: item.id).get(),
+        ncsCollection.where('audit_ref', isEqualTo: auditDocRef).get(),
+      ]).timeout(const Duration(seconds: 8));
+      final seenIds = <String>{};
+      for (final snap in snaps) {
+        for (final doc in snap.docs) {
+          if (!seenIds.add(doc.id)) continue;
+          if (!targetNcDocs.containsKey(doc.id)) {
+            staleRefs.add(doc.reference);
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('ManagerAuditService: existing ncs lookup notice: $e');
+    }
+
+    final ops = <_NcBatchOp>[
+      for (final ref in staleRefs) _NcBatchOp.delete(ref),
+      for (final entry in targetNcDocs.entries)
+        _NcBatchOp.set(ncsCollection.doc(entry.key), entry.value),
+    ];
+
+    for (var i = 0; i < ops.length; i += _maxBatchOps) {
+      final end = (i + _maxBatchOps < ops.length) ? i + _maxBatchOps : ops.length;
+      final batch = firestore.batch();
+      for (var j = i; j < end; j++) {
+        final op = ops[j];
+        if (op.isDelete) {
+          batch.delete(op.ref);
+        } else {
+          batch.set(op.ref, op.data!, SetOptions(merge: true));
+        }
+      }
+      await batch.commit();
+    }
   }
 
   /// Sends an audit back to the auditor for correction with mandatory directive.
@@ -691,7 +905,7 @@ class ManagerAuditService {
 
     final updates = <String, dynamic>{
       'status': 'correction',
-      'admin_status': 'Correction',
+      'admin_status': 'correction',
       'manager_status': 'correction',
       'manager_review_status': 'correction',
       'manager_comment': trimmedComment,
@@ -702,7 +916,8 @@ class ManagerAuditService {
 
     if (taskReviewUpdates != null) {
       for (final entry in taskReviewUpdates.entries) {
-        updates['audit_data.${entry.key}.admin_status'] = entry.value.status;
+        updates['audit_data.${entry.key}.admin_status'] =
+            entry.value.status.trim().toLowerCase();
         updates['audit_data.${entry.key}.admin_remarks'] = entry.value.remarks;
       }
     }
@@ -723,17 +938,35 @@ class ManagerAuditService {
     );
 
     if (item.auditorId.isNotEmpty) {
+      final msg =
+          '${reviewer.name} requested corrections on ${item.turbine} (${item.site}): $trimmedComment';
       try {
         await firestore.collection('notifications').add({
+          'targetUserId': item.auditorId,
           'recipient_id': item.auditorId,
           'title': 'Audit Returned for Correction',
-          'body':
-              '${reviewer.name} requested corrections on ${item.turbine} (${item.site}): $trimmedComment',
-          'is_read': false,
+          'message': msg,
+          'body': msg,
+          'type': 'audit_correction',
+          'auditId': item.id,
           'link': item.id,
+          'isRead': false,
+          'is_read': false,
+          'timestamp': FieldValue.serverTimestamp(),
           'created_at': FieldValue.serverTimestamp(),
         });
       } catch (_) {}
     }
   }
+}
+
+class _NcBatchOp {
+  final DocumentReference<Map<String, dynamic>> ref;
+  final Map<String, dynamic>? data;
+  final bool isDelete;
+
+  const _NcBatchOp.set(this.ref, this.data) : isDelete = false;
+  const _NcBatchOp.delete(this.ref)
+      : data = null,
+        isDelete = true;
 }

@@ -112,6 +112,23 @@ function buildNotificationMessage(logData) {
   return { title, body };
 }
 
+function addUserFcmTokens(userData, tokenSet) {
+  if (!userData) return;
+  if (typeof userData.fcm_token === "string" && userData.fcm_token.trim()) {
+    tokenSet.add(userData.fcm_token.trim());
+  }
+  if (typeof userData.fcmToken === "string" && userData.fcmToken.trim()) {
+    tokenSet.add(userData.fcmToken.trim());
+  }
+  if (Array.isArray(userData.fcm_tokens)) {
+    for (const t of userData.fcm_tokens) {
+      if (typeof t === "string" && t.trim()) {
+        tokenSet.add(t.trim());
+      }
+    }
+  }
+}
+
 /**
  * Cloud Function: sendAuditNotification
  * Triggers when a new document is created in 'activity_logs' collection.
@@ -149,9 +166,7 @@ exports.sendAuditNotification = onDocumentCreated(
 
       managersSnapshot.forEach((doc) => {
         const userData = doc.data();
-        if (userData.fcmToken) {
-          tokens.add(userData.fcmToken);
-        }
+        addUserFcmTokens(userData, tokens);
       });
 
       console.log(`Found ${managersSnapshot.size} manager(s)`);
@@ -162,8 +177,9 @@ exports.sendAuditNotification = onDocumentCreated(
         const auditorDoc = await db.collection("users").doc(targetAuditorId).get();
         if (auditorDoc.exists) {
           const auditorData = auditorDoc.data();
-          if (auditorData.fcmToken) {
-            tokens.add(auditorData.fcmToken);
+          const beforeCount = tokens.size;
+          addUserFcmTokens(auditorData, tokens);
+          if (tokens.size > beforeCount) {
             console.log("Added auditor token");
           }
         }
@@ -171,6 +187,7 @@ exports.sendAuditNotification = onDocumentCreated(
 
       // 3. For NC workflow events, also notify Site OMS team members for this site
       if (logData.actionType && logData.actionType.startsWith("NC_")) {
+        const siteId = (logData.metadata?.siteId || "").trim();
         const siteName = (logData.metadata?.siteName || "").trim().toLowerCase();
         const omsUsersSnap = await db
           .collection("users")
@@ -179,10 +196,28 @@ exports.sendAuditNotification = onDocumentCreated(
 
         omsUsersSnap.forEach((doc) => {
           const u = doc.data();
-          if (!u.fcmToken) return;
+          const uSiteId = typeof u.assigned_site_id === "string" ? u.assigned_site_id.trim() : "";
+          const uSiteIds = Array.isArray(u.assigned_site_ids)
+            ? u.assigned_site_ids.map((s) => String(s).trim())
+            : [];
           const uSite = (u.assigned_site || "").trim().toLowerCase();
-          if (!siteName || !uSite || uSite === siteName || uSite.includes(siteName) || siteName.includes(uSite)) {
-            tokens.add(u.fcmToken);
+          const uSites = Array.isArray(u.assigned_sites)
+            ? u.assigned_sites.map((s) => String(s).trim().toLowerCase())
+            : [];
+
+          let matches = false;
+          if (siteId) {
+            matches = uSiteId === siteId || uSiteIds.includes(siteId);
+          }
+          if (!matches && siteName) {
+            matches = uSite === siteName || uSites.includes(siteName);
+          }
+          if (!siteId && !siteName) {
+            matches = true;
+          }
+
+          if (matches) {
+            addUserFcmTokens(u, tokens);
           }
         });
       }

@@ -1,8 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 
+import '../core/auth/user_session_provider.dart';
 import '../screens/add_planning_screen.dart';
+import '../services/renom_auth_service.dart';
+import '../utils/canonical_schema.dart';
 import '../widgets/app_skeleton.dart';
 
 class PlanningTab extends StatefulWidget {
@@ -22,6 +27,7 @@ class _PlanningTabState extends State<PlanningTab> {
   String? _selectedSite;
   String? _selectedModel;
   DateTimeRange? _selectedDateRange;
+  bool _myPlansOnly = false;
 
   bool get _hasRestrictedState =>
       widget.assignedState != null &&
@@ -37,6 +43,107 @@ class _PlanningTabState extends State<PlanningTab> {
     if (_hasRestrictedState) {
       _selectedState = widget.assignedState!.trim();
     }
+    CanonicalSchema.preloadMasterLookups().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  String _resolveStateName(Map<String, dynamic> data) =>
+      CanonicalSchema.readStateName(data);
+
+  String _resolveSiteName(Map<String, dynamic> data) {
+    final name = CanonicalSchema.readSiteName(data);
+    return name.isNotEmpty ? name : 'Unknown Site';
+  }
+
+  String _resolveModelName(Map<String, dynamic> data) {
+    final model = CanonicalSchema.readTurbineModel(data);
+    return model.isNotEmpty ? model : 'Unknown Model';
+  }
+
+  String _resolveAuditorDisplay(Map<String, dynamic> data) {
+    final rawAuditors = data['auditors'];
+    final auditorsJoined = rawAuditors is List
+        ? rawAuditors
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty)
+            .join(', ')
+        : '';
+    return CanonicalSchema.firstNonEmpty([
+      auditorsJoined,
+      data['auditor_name'],
+      'No Auditors',
+    ], ignorePlaceholder: false);
+  }
+
+  /// Matches a `planning_data` document against the current auditor using
+  /// `auditor_id` / `auditor_uids` first, falling back to `auditors` /
+  /// `auditor_name` only when no UID identifiers are present on the plan.
+  static bool matchesAuditorPlan(
+    Map<String, dynamic> data, {
+    required Iterable<String> auditorIds,
+    String? auditorName,
+  }) {
+    final userIds = auditorIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+
+    final docAuditorId = CanonicalSchema.readAuditorId(data);
+    final rawUids = data['auditor_uids'];
+    final docAuditorUids = rawUids is Iterable
+        ? rawUids
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toSet()
+        : <String>{};
+    final planIds = <String>{
+      if (docAuditorId.isNotEmpty) docAuditorId,
+      ...docAuditorUids,
+    };
+
+    if (planIds.isNotEmpty) {
+      if (userIds.isEmpty) return false;
+      return userIds.any(planIds.contains);
+    }
+
+    final targetName = (auditorName ?? '').trim().toLowerCase();
+    if (targetName.isEmpty) return false;
+
+    final rawAuditors = data['auditors'];
+    if (rawAuditors is List) {
+      for (final entry in rawAuditors) {
+        if (entry.toString().trim().toLowerCase() == targetName) {
+          return true;
+        }
+      }
+    }
+    final singleName =
+        (data['auditor_name'] ?? '').toString().trim().toLowerCase();
+    return singleName.isNotEmpty && singleName == targetName;
+  }
+
+  ({Set<String> ids, String name}) _currentAuditorIdentity(BuildContext context) {
+    UserSession? session;
+    try {
+      session = Provider.of<UserSessionProvider>(context, listen: false).session;
+    } catch (_) {}
+    final renomUser = RenomAuthService.instance.currentUser;
+    final fbUser = FirebaseAuth.instance.currentUser;
+
+    final ids = <String>{
+      if (session != null && session.uid.trim().isNotEmpty) session.uid.trim(),
+      if (session != null && session.docId.trim().isNotEmpty) session.docId.trim(),
+      if (renomUser != null && renomUser.docId.trim().isNotEmpty)
+        renomUser.docId.trim(),
+      if (fbUser != null && fbUser.uid.trim().isNotEmpty) fbUser.uid.trim(),
+    };
+    final name = CanonicalSchema.firstNonEmpty([
+      session?.name,
+      renomUser?.name,
+      fbUser?.displayName,
+    ], ignorePlaceholder: false);
+    return (ids: ids, name: name);
   }
 
   @override
@@ -128,12 +235,12 @@ class _PlanningTabState extends State<PlanningTab> {
                 // Filter docs by assigned/selected state for dependent chips (Site, Model)
                 final stateDocs = _hasRestrictedState
                     ? allDocs.where((d) {
-                        final s = (d.data() as Map<String, dynamic>)['state']?.toString().trim().toLowerCase() ?? '';
+                        final s = _resolveStateName(d.data() as Map<String, dynamic>).trim().toLowerCase();
                         return s == widget.assignedState!.trim().toLowerCase();
                       }).toList()
                     : (_selectedState != null
                         ? allDocs.where((d) {
-                            final s = (d.data() as Map<String, dynamic>)['state']?.toString().trim().toLowerCase() ?? '';
+                            final s = _resolveStateName(d.data() as Map<String, dynamic>).trim().toLowerCase();
                             return s == _selectedState!.trim().toLowerCase();
                           }).toList()
                         : allDocs);
@@ -141,7 +248,7 @@ class _PlanningTabState extends State<PlanningTab> {
                 // Further narrow WTG Model options when Site is selected
                 final modelDocs = _selectedSite != null
                     ? stateDocs.where((d) {
-                        final site = (d.data() as Map<String, dynamic>)['site_name']?.toString();
+                        final site = _resolveSiteName(d.data() as Map<String, dynamic>);
                         return site == _selectedSite;
                       }).toList()
                     : stateDocs;
@@ -150,6 +257,7 @@ class _PlanningTabState extends State<PlanningTab> {
                     _selectedSite != null ||
                     _selectedModel != null ||
                     _selectedDateRange != null ||
+                    _myPlansOnly ||
                     _searchQuery.trim().isNotEmpty;
 
                 return Row(
@@ -164,6 +272,7 @@ class _PlanningTabState extends State<PlanningTab> {
                             _selectedSite = null;
                             _selectedModel = null;
                             _selectedDateRange = null;
+                            _myPlansOnly = false;
                           });
                         },
                         borderRadius: BorderRadius.circular(20),
@@ -215,15 +324,15 @@ class _PlanningTabState extends State<PlanningTab> {
                       onTap: () => _showFilterDialog(
                         'Site',
                         stateDocs,
-                        'site_name',
+                        _resolveSiteName,
                         _selectedSite,
                         (val) => setState(() {
                           _selectedSite = val;
                           // Clear incompatible model when site changes
                           if (val != null && _selectedModel != null) {
                             final validModels = stateDocs
-                                .where((d) => (d.data() as Map<String, dynamic>)['site_name'] == val)
-                                .map((d) => (d.data() as Map<String, dynamic>)['turbine_model']?.toString())
+                                .where((d) => _resolveSiteName(d.data() as Map<String, dynamic>) == val)
+                                .map((d) => _resolveModelName(d.data() as Map<String, dynamic>))
                                 .toSet();
                             if (!validModels.contains(_selectedModel)) {
                               _selectedModel = null;
@@ -243,7 +352,7 @@ class _PlanningTabState extends State<PlanningTab> {
                       onTap: () => _showFilterDialog(
                         'WTG Model',
                         modelDocs,
-                        'turbine_model',
+                        _resolveModelName,
                         _selectedModel,
                         (val) => setState(() => _selectedModel = val),
                       ),
@@ -251,6 +360,21 @@ class _PlanningTabState extends State<PlanningTab> {
                     ),
                     const SizedBox(width: 8),
                     _buildDateFilterButton(),
+                    const SizedBox(width: 8),
+                    FilterChip(
+                      label: const Text('My Plans', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      selected: _myPlansOnly,
+                      selectedColor: const Color(0xFF00897B),
+                      checkmarkColor: Colors.white,
+                      labelStyle: TextStyle(
+                        color: _myPlansOnly ? Colors.white : const Color(0xFF1E293B),
+                      ),
+                      backgroundColor: Colors.white,
+                      side: BorderSide(
+                        color: _myPlansOnly ? const Color(0xFF00897B) : const Color(0xFFE2E8F0),
+                      ),
+                      onSelected: (val) => setState(() => _myPlansOnly = val),
+                    ),
                   ],
                 );
               },
@@ -275,35 +399,53 @@ class _PlanningTabState extends State<PlanningTab> {
                 }
 
                 final docs = snapshot.data!.docs;
+                final auditorIdentity = _currentAuditorIdentity(context);
 
                 // Apply Filters
                 final filteredDocs = docs.where((doc) {
                    final data = doc.data() as Map<String, dynamic>;
+
+                   // 0. My Plans (auditor_id / auditor_uids first, auditors fallback)
+                   if (_myPlansOnly &&
+                       !matchesAuditorPlan(
+                         data,
+                         auditorIds: auditorIdentity.ids,
+                         auditorName: auditorIdentity.name,
+                       )) {
+                     return false;
+                   }
                    
                    // 1. Search Filter
                    final searchLower = _searchQuery.toLowerCase();
-                   final siteName = (data['site_name'] ?? '').toString().toLowerCase();
-                   final model = (data['turbine_model'] ?? '').toString().toLowerCase();
-                   final state = (data['state'] ?? '').toString().toLowerCase();
+                   final resolvedSite = _resolveSiteName(data);
+                   final resolvedModel = _resolveModelName(data);
+                   final resolvedState = _resolveStateName(data);
+                   final resolvedAuditor = _resolveAuditorDisplay(data);
                    
-                   final matchesSearch = siteName.contains(searchLower) || 
-                                        model.contains(searchLower) || 
-                                        state.contains(searchLower);
+                   final matchesSearch = searchLower.isEmpty ||
+                       resolvedSite.toLowerCase().contains(searchLower) || 
+                       resolvedModel.toLowerCase().contains(searchLower) || 
+                       resolvedState.toLowerCase().contains(searchLower) ||
+                       resolvedAuditor.toLowerCase().contains(searchLower);
                    
                    // 2. Chip Filters
                    final effectiveState = _effectiveState?.trim().toLowerCase();
-                   final docState = (data['state'] ?? '').toString().trim().toLowerCase();
+                   final docState = resolvedState.trim().toLowerCase();
                    final matchesState = effectiveState == null || docState == effectiveState;
 
-                   final matchesSite = _selectedSite == null || data['site_name'] == _selectedSite;
-                   final matchesModel = _selectedModel == null || data['turbine_model'] == _selectedModel;
+                   final matchesSite = _selectedSite == null || resolvedSite == _selectedSite;
+                   final matchesModel = _selectedModel == null || resolvedModel == _selectedModel;
                    
                    // 3. Date Filter
                    var matchesDate = true;
-                   if (_selectedDateRange != null && data['planned_date'] != null) {
-                     final date = (data['planned_date'] as Timestamp).toDate();
-                     matchesDate = date.isAfter(_selectedDateRange!.start.subtract(const Duration(days: 1))) && 
-                                   date.isBefore(_selectedDateRange!.end.add(const Duration(days: 1)));
+                   if (_selectedDateRange != null) {
+                     final date = CanonicalSchema.parseDate(
+                       data['planned_date'] ?? data['plan_date'] ?? data['date'] ?? data['created_at'],
+                     );
+                     if (date != null) {
+                       matchesDate = date.isAfter(_selectedDateRange!.start.subtract(const Duration(days: 1))) && 
+                                     date.isBefore(_selectedDateRange!.end.add(const Duration(days: 1)));
+                     }
                    }
 
                    return matchesSearch && matchesState && matchesSite && matchesModel && matchesDate;
@@ -639,7 +781,7 @@ class _PlanningTabState extends State<PlanningTab> {
       return;
     }
 
-    _showFilterDialog('State', allDocs, 'state', _selectedState, (val) {
+    _showFilterDialog('State', allDocs, _resolveStateName, _selectedState, (val) {
       setState(() {
         _selectedState = val;
         // Cascading clear when State changes
@@ -649,15 +791,15 @@ class _PlanningTabState extends State<PlanningTab> {
         } else {
           final targetState = val.trim().toLowerCase();
           final validSites = allDocs
-              .where((d) => ((d.data() as Map<String, dynamic>)['state']?.toString().trim().toLowerCase() ?? '') == targetState)
-              .map((d) => (d.data() as Map<String, dynamic>)['site_name']?.toString())
+              .where((d) => _resolveStateName(d.data() as Map<String, dynamic>).trim().toLowerCase() == targetState)
+              .map((d) => _resolveSiteName(d.data() as Map<String, dynamic>))
               .toSet();
           if (_selectedSite != null && !validSites.contains(_selectedSite)) {
             _selectedSite = null;
           }
           final validModels = allDocs
-              .where((d) => ((d.data() as Map<String, dynamic>)['state']?.toString().trim().toLowerCase() ?? '') == targetState)
-              .map((d) => (d.data() as Map<String, dynamic>)['turbine_model']?.toString())
+              .where((d) => _resolveStateName(d.data() as Map<String, dynamic>).trim().toLowerCase() == targetState)
+              .map((d) => _resolveModelName(d.data() as Map<String, dynamic>))
               .toSet();
           if (_selectedModel != null && !validModels.contains(_selectedModel)) {
             _selectedModel = null;
@@ -670,15 +812,15 @@ class _PlanningTabState extends State<PlanningTab> {
   void _showFilterDialog(
     String title,
     List<QueryDocumentSnapshot> docs,
-    String field,
+    String Function(Map<String, dynamic>) valueExtractor,
     String? currentValue,
     void Function(String?) onSelect,
   ) {
     final counts = <String, int>{};
     for (final doc in docs) {
       final data = doc.data() as Map<String, dynamic>;
-      final raw = data[field]?.toString().trim();
-      if (raw != null && raw.isNotEmpty) {
+      final raw = valueExtractor(data).trim();
+      if (raw.isNotEmpty) {
         counts[raw] = (counts[raw] ?? 0) + 1;
       }
     }
@@ -819,14 +961,15 @@ class _PlanningTabState extends State<PlanningTab> {
   Widget _buildPlanCard(QueryDocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
     
-    final siteName = data['site_name'] ?? 'Unknown Site';
-    final turbineModel = data['turbine_model'] ?? 'Unknown Model';
+    final siteName = _resolveSiteName(data);
+    final turbineModel = _resolveModelName(data);
     
     String mainDisplay;
     if (data.containsKey('number_of_turbines')) {
       mainDisplay = '${data['number_of_turbines']} Turbines';
     } else {
-      mainDisplay = (data['turbine_id'] as String?) ?? 'Unknown ID';
+      final turbineLabel = CanonicalSchema.readTurbineId(data);
+      mainDisplay = turbineLabel.isNotEmpty ? turbineLabel : 'Unknown ID';
     }
 
     // Status Logic
@@ -855,12 +998,11 @@ class _PlanningTabState extends State<PlanningTab> {
       statusBgColor = Colors.orange[50]!;
     }
 
-    final auditors = (data['auditors'] as List<dynamic>?)?.join(', ') ?? 'No Auditors';
+    final auditors = _resolveAuditorDisplay(data);
     
-    DateTime? date;
-    if (data['planned_date'] != null) {
-      date = (data['planned_date'] as Timestamp).toDate();
-    }
+    final date = CanonicalSchema.parseDate(
+      data['planned_date'] ?? data['plan_date'] ?? data['date'] ?? data['created_at'],
+    );
     final dateStr = date != null ? DateFormat('dd MMM yyyy').format(date) : 'No Date';
 
     return Card(

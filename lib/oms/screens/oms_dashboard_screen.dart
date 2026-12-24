@@ -40,6 +40,7 @@ class OmsDashboardScreen extends StatefulWidget {
 
 class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
   int _selectedIndex = 0;
+  OmsNcFeedSnapshot? _latestFeed;
   OmsQueueFilterRequest? _pendingFilterRequest;
   late Stream<OmsNcFeedSnapshot> _ncFeedStream;
 
@@ -230,6 +231,7 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
             ? const OmsQmsToolsTab()
             : StreamBuilder<OmsNcFeedSnapshot>(
                 stream: _ncFeedStream,
+                initialData: _latestFeed,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
                     return Center(
@@ -251,6 +253,7 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
                   }
 
                   final feed = snapshot.data!;
+                  _latestFeed = feed;
                   switch (_selectedIndex) {
                     case 0:
                       return OmsDashboardTab(

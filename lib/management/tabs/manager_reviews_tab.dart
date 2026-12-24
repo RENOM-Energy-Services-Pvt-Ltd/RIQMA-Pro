@@ -633,7 +633,8 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
                         ),
                       if (summary.onSpotClosedCount > 0)
                         CleanStatusPill(
-                          label: 'On-Spot ${summary.onSpotClosedCount}',
+                          label:
+                              'Closure During Audit ${summary.onSpotClosedCount}',
                           tone: CleanBadgeTone.info,
                           compact: true,
                         ),

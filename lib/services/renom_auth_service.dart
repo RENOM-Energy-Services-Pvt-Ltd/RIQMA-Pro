@@ -21,7 +21,9 @@ class RenomUser {
   final String locationName;
   final String jwtToken;
   final String assignedState;
+  final String assignedStateId;
   final String assignedSite;
+  final List<String> assignedSiteIds;
   final String teamType;
 
   RenomUser({
@@ -41,6 +43,8 @@ class RenomUser {
     required this.teamType,
     this.roleDisplay = '',
     this.assignedSite = '',
+    this.assignedStateId = '',
+    this.assignedSiteIds = const <String>[],
   });
 
   bool get isSuperAdmin => rawRole.toLowerCase() == 'superadmin';
@@ -73,7 +77,9 @@ class RenomUser {
         'locationName': locationName,
         'jwtToken': jwtToken,
         'assignedState': assignedState,
+        'assignedStateId': assignedStateId,
         'assignedSite': assignedSite,
+        'assignedSiteIds': assignedSiteIds,
         'teamType': teamType,
       };
 
@@ -92,7 +98,14 @@ class RenomUser {
         locationName: json['locationName']?.toString() ?? '',
         jwtToken: json['jwtToken']?.toString() ?? '',
         assignedState: json['assignedState']?.toString() ?? 'All',
+        assignedStateId: json['assignedStateId']?.toString() ?? '',
         assignedSite: json['assignedSite']?.toString() ?? '',
+        assignedSiteIds: json['assignedSiteIds'] is Iterable
+            ? (json['assignedSiteIds'] as Iterable)
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList()
+            : const <String>[],
         teamType: json['teamType']?.toString() ?? 'auditor',
       );
 }
@@ -101,7 +114,10 @@ class RenomAuthService {
   static final RenomAuthService instance = RenomAuthService._internal();
   RenomAuthService._internal();
 
-  static const String baseUrl = 'https://dev.renomportalapi.renom.in';
+  static const String baseUrl = String.fromEnvironment(
+    'RENOM_API_BASE_URL',
+    defaultValue: 'https://dev.renomportalapi.renom.in',
+  );
   static const String _userPrefKey = 'renom_mobile_current_user';
 
   RenomUser? _currentUser;
@@ -109,6 +125,46 @@ class RenomAuthService {
   bool get isLoggedIn => _currentUser != null && _currentUser!.jwtToken.isNotEmpty;
 
   final ValueNotifier<RenomUser?> userNotifier = ValueNotifier<RenomUser?>(null);
+
+  static String _parseAssignedStateId(Map<String, dynamic> data) {
+    final raw = data['assigned_state_id'];
+    if (raw is DocumentReference) return raw.id.trim();
+    final str = raw?.toString().trim() ?? '';
+    if (str.isEmpty || _isNonTerritorialLocation(str)) return '';
+    return str;
+  }
+
+  static List<String> _parseAssignedSiteIds(Map<String, dynamic> data) {
+    final ids = <String>[];
+    void addVal(dynamic val) {
+      if (val == null) return;
+      if (val is DocumentReference) {
+        final id = val.id.trim();
+        if (id.isNotEmpty && !ids.contains(id)) ids.add(id);
+        return;
+      }
+      if (val is Iterable) {
+        for (final item in val) {
+          addVal(item);
+        }
+        return;
+      }
+      final s = val.toString().trim();
+      if (s.isEmpty || s.toLowerCase() == 'null' || s.toLowerCase() == 'all') {
+        return;
+      }
+      for (final part in s.split(',')) {
+        final clean = part.trim();
+        if (clean.isNotEmpty && !ids.contains(clean)) {
+          ids.add(clean);
+        }
+      }
+    }
+
+    addVal(data['assigned_site_ids']);
+    addVal(data['assigned_site_id']);
+    return ids;
+  }
 
   static bool _isNonTerritorialLocation(String value) {
     final norm = value.trim().toLowerCase();
@@ -182,7 +238,9 @@ class RenomAuthService {
       if (querySnap.docs.isNotEmpty && _currentUser != null) {
         final fData = querySnap.docs.first.data();
         final fState = fData['assigned_state']?.toString().trim() ?? '';
+        final fStateId = _parseAssignedStateId(fData);
         final fSite = fData['assigned_site']?.toString().trim() ?? '';
+        final fSiteIds = _parseAssignedSiteIds(fData);
         final fRole = fData['role']?.toString().trim().toLowerCase() ?? '';
         final fRoleDisplay = fData['role_display']?.toString().trim() ?? '';
         final fTeamType = fData['team_type']?.toString().trim() ?? '';
@@ -194,14 +252,20 @@ class RenomAuthService {
                 : (_isNonTerritorialLocation(cached.assignedState)
                     ? 'All'
                     : cached.assignedState);
+        final resolvedStateId =
+            fStateId.isNotEmpty ? fStateId : cached.assignedStateId;
         final resolvedSite = fSite.isNotEmpty ? fSite : cached.assignedSite;
+        final resolvedSiteIds =
+            fSiteIds.isNotEmpty ? fSiteIds : cached.assignedSiteIds;
         final resolvedRole = fRole.isNotEmpty ? fRole : cached.role;
         final resolvedTeamType = fTeamType.isNotEmpty ? fTeamType : cached.teamType;
         final resolvedRoleDisplay = fRoleDisplay.isNotEmpty ? fRoleDisplay : cached.roleDisplay;
         final resolvedName = fName.isNotEmpty ? fName : cached.name;
 
         if (resolvedState != cached.assignedState ||
+            resolvedStateId != cached.assignedStateId ||
             resolvedSite != cached.assignedSite ||
+            !listEquals(resolvedSiteIds, cached.assignedSiteIds) ||
             resolvedRole != cached.role ||
             resolvedTeamType != cached.teamType ||
             resolvedRoleDisplay != cached.roleDisplay ||
@@ -221,7 +285,9 @@ class RenomAuthService {
             locationName: cached.locationName,
             jwtToken: cached.jwtToken,
             assignedState: resolvedState,
+            assignedStateId: resolvedStateId,
             assignedSite: resolvedSite,
+            assignedSiteIds: resolvedSiteIds,
             teamType: resolvedTeamType,
           );
           _currentUser = updated;
@@ -284,6 +350,8 @@ class RenomAuthService {
               : 'All');
       var assignedSite =
           _isNonTerritorialLocation(locName) ? '' : locName;
+      var assignedStateId = '';
+      var assignedSiteIds = const <String>[];
       var firestoreRole = '';
       var firestoreRoleDisplay = '';
       var firestoreTeamType = '';
@@ -311,9 +379,25 @@ class RenomAuthService {
           if (fState.isNotEmpty && !_isNonTerritorialLocation(fState)) {
             assignedState = fState;
           }
+          final fStateId = _parseAssignedStateId(fData);
+          if (fStateId.isNotEmpty) {
+            assignedStateId = fStateId;
+          }
           final fSite = fData['assigned_site']?.toString().trim() ?? '';
           if (fSite.isNotEmpty) {
             assignedSite = fSite;
+          } else if (fData['assigned_sites'] is Iterable) {
+            final siteList = (fData['assigned_sites'] as Iterable)
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty && !_isNonTerritorialLocation(e))
+                .toList();
+            if (siteList.isNotEmpty) {
+              assignedSite = siteList.join(', ');
+            }
+          }
+          final fSiteIds = _parseAssignedSiteIds(fData);
+          if (fSiteIds.isNotEmpty) {
+            assignedSiteIds = fSiteIds;
           }
           firestoreRole = fData['role']?.toString().trim().toLowerCase() ?? '';
           firestoreRoleDisplay = fData['role_display']?.toString().trim() ?? '';
@@ -371,7 +455,9 @@ class RenomAuthService {
         locationName: locName,
         jwtToken: token,
         assignedState: assignedState,
+        assignedStateId: assignedStateId,
         assignedSite: assignedSite,
+        assignedSiteIds: assignedSiteIds,
         teamType: resolvedTeamType,
       );
 

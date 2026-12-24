@@ -216,6 +216,17 @@ class OmsNcItem {
   final String ncUniqueId;
   final String ncSortKey;
   final String storageBasePath;
+  final String stateId;
+  final String siteId;
+  final String customerId;
+  final String turbineId;
+  final String turbineModelId;
+  final String mainCategoryId;
+  final String subCategoryId;
+  final String referenceId;
+  final String ncCategoryId;
+  final String rootCauseId;
+  final bool closedDuringAudit;
   final String state;
   final String site;
   final String turbine;
@@ -326,7 +337,89 @@ class OmsNcItem {
     this.ncSortKey = '',
     this.storageBasePath = '',
     this.ncCategory = '',
+    this.stateId = '',
+    this.siteId = '',
+    this.customerId = '',
+    this.turbineId = '',
+    this.turbineModelId = '',
+    this.mainCategoryId = '',
+    this.subCategoryId = '',
+    this.referenceId = '',
+    this.ncCategoryId = '',
+    this.rootCauseId = '',
+    this.closedDuringAudit = false,
   });
+
+  OmsNcItem copyWithStage(NcWorkflowStage newStage) {
+    return OmsNcItem(
+      auditId: auditId,
+      taskKey: taskKey,
+      auditUniqueId: auditUniqueId,
+      ncUniqueId: ncUniqueId,
+      ncSortKey: ncSortKey,
+      storageBasePath: storageBasePath,
+      stateId: stateId,
+      siteId: siteId,
+      customerId: customerId,
+      turbineId: turbineId,
+      turbineModelId: turbineModelId,
+      mainCategoryId: mainCategoryId,
+      subCategoryId: subCategoryId,
+      referenceId: referenceId,
+      ncCategoryId: ncCategoryId,
+      rootCauseId: rootCauseId,
+      closedDuringAudit: closedDuringAudit,
+      state: state,
+      site: site,
+      turbine: turbine,
+      turbineModel: turbineModel,
+      turbineMake: turbineMake,
+      customerName: customerName,
+      financialYear: financialYear,
+      auditDate: auditDate,
+      auditorId: auditorId,
+      auditorName: auditorName,
+      overallScore: overallScore,
+      workmanScore: workmanScore,
+      overallCompliance: overallCompliance,
+      workmanCompliance: workmanCompliance,
+      checkpoint: checkpoint,
+      checkpointHtml: checkpointHtml,
+      mainCategory: mainCategory,
+      subCategory: subCategory,
+      ncCategory: ncCategory,
+      referenceName: referenceName,
+      severity: severity,
+      observation: observation,
+      auditPhotos: auditPhotos,
+      stage: newStage,
+      closureRemark: closureRemark,
+      rootCause: rootCause,
+      closurePhotos: closurePhotos,
+      isMaterialRelated: isMaterialRelated,
+      piStatus: piStatus,
+      piNumber: piNumber,
+      assignedEngineerId: assignedEngineerId,
+      assignedEngineerName: assignedEngineerName,
+      engineerSubmittedBy: engineerSubmittedBy,
+      engineerSubmittedAt: engineerSubmittedAt,
+      inchargeReviewedBy: inchargeReviewedBy,
+      inchargeReviewedAt: inchargeReviewedAt,
+      inchargeRemark: inchargeRemark,
+      auditorVerifiedBy: auditorVerifiedBy,
+      auditorVerifiedAt: auditorVerifiedAt,
+      auditorRemark: auditorRemark,
+      managerApprovedBy: managerApprovedBy,
+      managerApprovedAt: managerApprovedAt,
+      managerRemark: managerRemark,
+      returnReason: returnReason,
+      returnedByName: returnedByName,
+      returnedByRole: returnedByRole,
+      returnedAt: returnedAt,
+      closureDate: closureDate,
+      workflowHistory: workflowHistory,
+    );
+  }
 
   String get compositeId => '${auditId}_$taskKey';
 
@@ -344,13 +437,8 @@ class OmsNcItem {
       returnReason.isNotEmpty ||
       workflowHistory.any((h) => h.action == 'RETURNED');
 
-  static String normalizeSeverity(String raw) {
-    final upper = raw.trim().toUpperCase();
-    if (upper == 'CF') return 'CF';
-    if (upper == 'MCF') return 'MCF';
-    if (upper == 'AOBS' || upper == 'A-OBS') return 'Aobs';
-    return raw.trim().isEmpty ? 'Aobs' : raw.trim();
-  }
+  static String normalizeSeverity(String raw) =>
+      CanonicalSchema.normalizeSeverityCode(raw);
 
   static double _readDouble(dynamic val) {
     if (val is num) return val.toDouble();
@@ -379,24 +467,14 @@ class OmsNcItem {
       }
     }
 
-    final site = CanonicalSchema.firstNonEmpty([
-      auditDoc['site'],
-      auditDoc['site_name'],
-    ]);
-    final state = CanonicalSchema.firstNonEmpty([
-      auditDoc['state'],
-      auditDoc['state_name'],
-    ]);
-    final turbine = CanonicalSchema.firstNonEmpty([
-      auditDoc['turbine'],
-      auditDoc['turbine_id'],
-    ]);
+    final site = CanonicalSchema.readSiteName(auditDoc);
+    final state = CanonicalSchema.readStateName(auditDoc);
+    final turbine = CanonicalSchema.readTurbineName(auditDoc);
 
-    final auditDate = CanonicalSchema.parseDate(
-      auditDoc['timestamp'] ??
-          auditDoc['actual_date_maintenance'] ??
-          auditDoc['completed_at'] ??
-          auditDoc['created_at'],
+    final auditDate = CanonicalSchema.readAuditDate(
+      auditDoc,
+      extraKeys: const ['actual_date_maintenance', 'completed_at'],
+      preferTimestampFirst: true,
     );
 
     final checkpoint = CanonicalSchema.readCheckpoint(taskMap);
@@ -404,11 +482,8 @@ class OmsNcItem {
       taskMap['title_html'],
       taskMap['question_html'],
     ]);
-    final mainCategory = CanonicalSchema.firstNonEmpty([
-      taskMap['main_category_name'],
-      taskMap[CanonicalSchema.category],
-      'General',
-    ]);
+    final rawMainCategory = CanonicalSchema.readCategory(taskMap);
+    final mainCategory = rawMainCategory.isEmpty ? 'General' : rawMainCategory;
     final subCategory = CanonicalSchema.readSubCategory(taskMap);
 
     final piStatusVal = CanonicalSchema.firstNonEmpty([
@@ -430,27 +505,32 @@ class OmsNcItem {
         taskMap[CanonicalSchema.ncSortKey],
       ]),
       storageBasePath: CanonicalSchema.readStorageBasePath(auditDoc),
+      stateId: CanonicalSchema.readStateId(auditDoc),
+      siteId: CanonicalSchema.readSiteId(auditDoc),
+      customerId: CanonicalSchema.readCustomerId(auditDoc),
+      turbineId: CanonicalSchema.readTurbineRawId(auditDoc),
+      turbineModelId: CanonicalSchema.readTurbineModelId(auditDoc),
+      mainCategoryId: CanonicalSchema.readMainCategoryId(taskMap),
+      subCategoryId: CanonicalSchema.readSubCategoryId(taskMap),
+      referenceId: CanonicalSchema.readReferenceId(taskMap),
+      ncCategoryId: CanonicalSchema.readNcCategoryId(taskMap),
+      rootCauseId: CanonicalSchema.readRootCauseId(taskMap),
+      closedDuringAudit: CanonicalSchema.isClosedDuringAudit(taskMap),
       state: state,
       site: site.isEmpty ? 'Unknown Site' : site,
       turbine: turbine.isEmpty ? 'Unknown Turbine' : turbine,
-      turbineModel: CanonicalSchema.firstNonEmpty([
-        auditDoc['turbine_model'],
-        auditDoc['model'],
-      ]),
+      turbineModel: CanonicalSchema.readTurbineModel(auditDoc),
       turbineMake: CanonicalSchema.firstNonEmpty([
         auditDoc['turbine_make'],
         auditDoc['make'],
       ]),
-      customerName: CanonicalSchema.firstNonEmpty([
-        auditDoc['customer_name'],
-        auditDoc['customer'],
-      ]),
+      customerName: CanonicalSchema.readCustomerName(auditDoc),
       financialYear: CanonicalSchema.firstNonEmpty([
         auditDoc['financial_year'],
         auditDoc['fy'],
       ]),
       auditDate: auditDate,
-      auditorId: CanonicalSchema.firstNonEmpty([auditDoc['auditor_id']]),
+      auditorId: CanonicalSchema.readAuditorId(auditDoc),
       auditorName: CanonicalSchema.firstNonEmpty([
         auditDoc['auditor_name'],
         auditDoc['auditor_email'],
@@ -464,17 +544,13 @@ class OmsNcItem {
       mainCategory: mainCategory,
       subCategory: subCategory.isEmpty ? mainCategory : subCategory,
       ncCategory: CanonicalSchema.readNcCategory(taskMap),
-      referenceName: CanonicalSchema.firstNonEmpty([
-        taskMap[CanonicalSchema.referenceName],
-      ]),
+      referenceName: CanonicalSchema.readReferenceName(taskMap),
       severity: normalizeSeverity(CanonicalSchema.readSeverity(taskMap)),
       observation: CanonicalSchema.readObservation(taskMap),
       auditPhotos: CanonicalSchema.readAuditPhotos(taskMap),
       stage: stage,
       closureRemark: CanonicalSchema.readClosureRemark(taskMap),
-      rootCause: CanonicalSchema.firstNonEmpty([
-        taskMap[CanonicalSchema.rootCause],
-      ]),
+      rootCause: CanonicalSchema.readRootCause(taskMap),
       closurePhotos: CanonicalSchema.readClosurePhotos(taskMap),
       isMaterialRelated: isMaterial,
       piStatus: piStatusVal,
@@ -515,9 +591,7 @@ class OmsNcItem {
       managerApprovedAt: CanonicalSchema.parseDate(
         taskMap[CanonicalSchema.managerApprovedAt],
       ),
-      managerRemark: CanonicalSchema.firstNonEmpty([
-        taskMap[CanonicalSchema.managerRemark],
-      ]),
+      managerRemark: CanonicalSchema.readManagerRemark(taskMap),
       returnReason: CanonicalSchema.firstNonEmpty([
         taskMap[CanonicalSchema.returnReason],
       ]),
@@ -530,9 +604,7 @@ class OmsNcItem {
       returnedAt: CanonicalSchema.parseDate(
         taskMap[CanonicalSchema.returnedAt],
       ),
-      closureDate: CanonicalSchema.parseDate(
-        taskMap[CanonicalSchema.closureDate],
-      ),
+      closureDate: CanonicalSchema.readClosureDate(taskMap),
       workflowHistory: history,
     );
   }

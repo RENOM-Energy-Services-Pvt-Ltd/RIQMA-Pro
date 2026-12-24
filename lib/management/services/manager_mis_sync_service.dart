@@ -4,6 +4,238 @@ import 'package:intl/intl.dart';
 
 import '../../utils/canonical_schema.dart';
 
+/// A single piecewise linear anchor `(penalty, score)` on the SQA rating curve.
+class MisScoreCurveBreakpoint {
+  final int penalty;
+  final double score;
+
+  const MisScoreCurveBreakpoint({
+    required this.penalty,
+    required this.score,
+  });
+
+  factory MisScoreCurveBreakpoint.fromMap(Map<dynamic, dynamic> raw) {
+    final p = raw['penalty'] is num
+        ? (raw['penalty'] as num).toInt()
+        : (int.tryParse((raw['penalty'] ?? '0').toString()) ?? 0);
+    final s = raw['score'] is num
+        ? (raw['score'] as num).toDouble()
+        : (double.tryParse((raw['score'] ?? '0').toString()) ?? 0.0);
+    return MisScoreCurveBreakpoint(
+      penalty: p < 0 ? 0 : p,
+      score: s.clamp(0.0, 100.0),
+    );
+  }
+}
+
+/// Dynamic SQA scoring configuration loaded from `app_config/sqa_scoring_config`
+/// with clean offline fallback to official defaults.
+class MisScoringConfig {
+  final int cfWeight;
+  final int mcfWeight;
+  final int aobsWeight;
+  final bool groupByReference;
+  final double complianceDenominator;
+  final double maxScore;
+  final double minScore;
+  final List<String> workmanshipCategories;
+  final List<MisScoreCurveBreakpoint> curveBreakpoints;
+
+  const MisScoringConfig({
+    this.cfWeight = 3,
+    this.mcfWeight = 2,
+    this.aobsWeight = 1,
+    this.groupByReference = true,
+    this.complianceDenominator = 75.0,
+    this.maxScore = 15.0,
+    this.minScore = 0.1,
+    this.workmanshipCategories = const <String>[
+      'Service',
+      'Quality of Workmanship',
+    ],
+    this.curveBreakpoints = officialDefaultCurve,
+  });
+
+  static const List<MisScoreCurveBreakpoint> officialDefaultCurve =
+      <MisScoreCurveBreakpoint>[
+    MisScoreCurveBreakpoint(penalty: 0, score: 15.0),
+    MisScoreCurveBreakpoint(penalty: 20, score: 5.0),
+    MisScoreCurveBreakpoint(penalty: 21, score: 4.8),
+    MisScoreCurveBreakpoint(penalty: 22, score: 4.5),
+    MisScoreCurveBreakpoint(penalty: 23, score: 4.4),
+    MisScoreCurveBreakpoint(penalty: 66, score: 0.1),
+  ];
+
+  factory MisScoringConfig.officialDefault() => const MisScoringConfig();
+
+  factory MisScoringConfig.fromMap(Map<String, dynamic>? data) {
+    if (data == null || data.isEmpty) {
+      return MisScoringConfig.officialDefault();
+    }
+
+    int readInt(String key, int fallback, {int min = 0, int max = 50}) {
+      final raw = data[key];
+      final v = raw is num
+          ? raw.toInt()
+          : (int.tryParse(raw?.toString() ?? '') ?? fallback);
+      return v.clamp(min, max);
+    }
+
+    double readDouble(
+      String key,
+      double fallback, {
+      double min = 0.0,
+      double max = 1000.0,
+    }) {
+      final raw = data[key];
+      final v = raw is num
+          ? raw.toDouble()
+          : (double.tryParse(raw?.toString() ?? '') ?? fallback);
+      return v.clamp(min, max);
+    }
+
+    final rawCategories = data['workmanship_categories'];
+    final categories = rawCategories is List
+        ? rawCategories
+            .map((dynamic e) => e.toString().trim())
+            .where((String e) => e.isNotEmpty)
+            .toList()
+        : const <String>['Service', 'Quality of Workmanship'];
+
+    final rawCurve = data['curve_breakpoints'];
+    final breakpoints = <MisScoreCurveBreakpoint>[];
+    if (rawCurve is List) {
+      for (final item in rawCurve) {
+        if (item is Map) {
+          breakpoints.add(MisScoreCurveBreakpoint.fromMap(item));
+        }
+      }
+    }
+
+    return MisScoringConfig(
+      cfWeight: readInt('cf_weight', 3),
+      mcfWeight: readInt('mcf_weight', 2),
+      aobsWeight: readInt('aobs_weight', 1),
+      groupByReference:
+          data['group_by_reference'] is! bool || data['group_by_reference'] as bool,
+      complianceDenominator:
+          readDouble('compliance_denominator', 75.0, min: 1.0, max: 1000.0),
+      maxScore: readDouble('max_score', 15.0, min: 1.0, max: 100.0),
+      minScore: readDouble('min_score', 0.1, min: 0.0, max: 50.0),
+      workmanshipCategories: categories,
+      curveBreakpoints:
+          breakpoints.isEmpty ? officialDefaultCurve : breakpoints,
+    );
+  }
+
+  List<MisScoreCurveBreakpoint> get sortedBreakpoints {
+    final copy = List<MisScoreCurveBreakpoint>.from(
+      curveBreakpoints.isEmpty ? officialDefaultCurve : curveBreakpoints,
+    )..sort((a, b) => a.penalty.compareTo(b.penalty));
+
+    final dedup = <int, MisScoreCurveBreakpoint>{};
+    for (final pt in copy) {
+      dedup[pt.penalty] = pt;
+    }
+    return dedup.values.toList()..sort((a, b) => a.penalty.compareTo(b.penalty));
+  }
+
+  int weightForSeverity(String normalizedSeverity) {
+    switch (normalizedSeverity) {
+      case 'CF':
+        return cfWeight < 0 ? 0 : cfWeight;
+      case 'MCF':
+        return mcfWeight < 0 ? 0 : mcfWeight;
+      case 'Aobs':
+        return aobsWeight < 0 ? 0 : aobsWeight;
+      default:
+        return 0;
+    }
+  }
+
+  bool isWorkmanCategory(
+    String? ncCategory,
+    Map<String, bool> workmanPenaltyMap, {
+    String? ncCategoryId,
+  }) {
+    bool? lookupMap(String rawKey) {
+      final key = rawKey.trim();
+      if (key.isEmpty) return null;
+      if (workmanPenaltyMap.containsKey(key)) {
+        return workmanPenaltyMap[key];
+      }
+      final lower = key.toLowerCase();
+      for (final entry in workmanPenaltyMap.entries) {
+        if (entry.key.trim().toLowerCase() == lower) {
+          return entry.value;
+        }
+      }
+      return null;
+    }
+
+    final trimmedId = (ncCategoryId ?? '').trim();
+    final idMatch = lookupMap(trimmedId);
+    if (idMatch != null) return idMatch;
+
+    final trimmedName = (ncCategory ?? '').trim();
+    final nameMatch = lookupMap(trimmedName);
+    if (nameMatch != null) return nameMatch;
+
+    if (trimmedId.isNotEmpty) {
+      final lowerId = trimmedId.toLowerCase();
+      if (workmanshipCategories.any((c) => c.trim().toLowerCase() == lowerId)) {
+        return true;
+      }
+    }
+
+    if (trimmedName.isNotEmpty) {
+      final lowerName = trimmedName.toLowerCase();
+      return workmanshipCategories
+          .any((c) => c.trim().toLowerCase() == lowerName);
+    }
+
+    return false;
+  }
+
+  double calculateAssessmentScore(int penaltyPoints) {
+    final points = sortedBreakpoints;
+    if (points.isEmpty) return minScore;
+    if (penaltyPoints <= points.first.penalty) {
+      return double.parse(
+        points.first.score.clamp(minScore, maxScore).toStringAsFixed(1),
+      );
+    }
+    if (penaltyPoints >= points.last.penalty) {
+      return double.parse(
+        points.last.score.clamp(minScore, maxScore).toStringAsFixed(1),
+      );
+    }
+
+    for (var i = 0; i < points.length - 1; i++) {
+      final a = points[i];
+      final b = points[i + 1];
+      if (penaltyPoints >= a.penalty && penaltyPoints <= b.penalty) {
+        if (b.penalty == a.penalty) {
+          return double.parse(
+            b.score.clamp(minScore, maxScore).toStringAsFixed(1),
+          );
+        }
+        final ratio = (penaltyPoints - a.penalty) / (b.penalty - a.penalty);
+        final raw = a.score + ((b.score - a.score) * ratio);
+        return double.parse(raw.clamp(minScore, maxScore).toStringAsFixed(1));
+      }
+    }
+
+    return minScore;
+  }
+
+  double calculateCompliancePercentage(int totalPenalty) {
+    final denom = complianceDenominator <= 0 ? 75.0 : complianceDenominator;
+    final pct = (100.0 - (totalPenalty * 100.0 / denom)).clamp(0.0, 100.0);
+    return double.parse(pct.toStringAsFixed(2));
+  }
+}
+
 /// Calculated quality scores and NC counts for a single audit submission.
 class AuditScoreSummary {
   /// Overall 15-point score (0.1 - 15.0).
@@ -79,6 +311,52 @@ class ManagerMisSyncService {
   static final ManagerMisSyncService instance = ManagerMisSyncService._();
 
   static const int _maxBatchOps = 400;
+  static const Duration _scoringConfigCacheTtl = Duration(minutes: 5);
+
+  MisScoringConfig? _cachedScoringConfig;
+  DateTime? _scoringConfigFetchedAt;
+  Future<MisScoringConfig>? _scoringConfigInFlight;
+
+  /// Loads `app_config/sqa_scoring_config` with a 5-minute cache and clean
+  /// offline fallback to official defaults.
+  Future<MisScoringConfig> loadScoringConfig({
+    bool forceRefresh = false,
+    FirebaseFirestore? firestore,
+  }) async {
+    final now = DateTime.now();
+    if (!forceRefresh &&
+        _cachedScoringConfig != null &&
+        _scoringConfigFetchedAt != null &&
+        now.difference(_scoringConfigFetchedAt!) < _scoringConfigCacheTtl) {
+      return _cachedScoringConfig!;
+    }
+    if (!forceRefresh && _scoringConfigInFlight != null) {
+      return _scoringConfigInFlight!;
+    }
+
+    final db = firestore ?? FirebaseFirestore.instance;
+    final future = () async {
+      try {
+        final doc = await db
+            .collection('app_config')
+            .doc('sqa_scoring_config')
+            .get()
+            .timeout(const Duration(seconds: 6));
+        final cfg = MisScoringConfig.fromMap(doc.data());
+        _cachedScoringConfig = cfg;
+        _scoringConfigFetchedAt = DateTime.now();
+        return cfg;
+      } catch (e) {
+        debugPrint('ManagerMisSyncService: sqa_scoring_config load notice: $e');
+        return _cachedScoringConfig ?? MisScoringConfig.officialDefault();
+      } finally {
+        _scoringConfigInFlight = null;
+      }
+    }();
+
+    _scoringConfigInFlight = future;
+    return future;
+  }
 
   /// Exact 15-point rating formula matching `riqma-webapp`'s `MISService`.
   static double getAssessmentScore(int penaltyPoints) {
@@ -139,7 +417,9 @@ class ManagerMisSyncService {
   static AuditScoreSummary computeScoreSummary({
     required Map<String, dynamic> auditData,
     Map<String, bool> workmanPenaltyByNcCategory = const <String, bool>{},
+    MisScoringConfig? scoringConfig,
   }) {
+    final config = scoringConfig ?? MisScoringConfig.officialDefault();
     var cfCount = 0;
     var mcfCount = 0;
     var aobsCount = 0;
@@ -148,9 +428,11 @@ class ManagerMisSyncService {
     var okCount = 0;
     var naCount = 0;
 
-    // Anti-inflation grouping by normalized reference_name
+    // Anti-inflation grouping by reference_id first, then normalized reference_name
     final maxOverallByRef = <String, int>{};
     final maxWorkmanByRef = <String, int>{};
+    var ungroupedOverallPenalty = 0;
+    var ungroupedWorkmanPenalty = 0;
 
     for (final entry in auditData.entries) {
       if (entry.value is! Map) continue;
@@ -169,14 +451,13 @@ class ManagerMisSyncService {
         continue;
       }
 
-      final isCorrected = task['is_corrected'] == true;
-      if (isCorrected) {
+      if (CanonicalSchema.isClosedDuringAudit(task)) {
         onSpotClosedCount++;
       } else {
         openNcCount++;
       }
 
-      final rawSev = CanonicalSchema.readSeverity(task);
+      final rawSev = CanonicalSchema.readSeverityRaw(task);
       final sev = normalizeSeverity(rawSev);
       if (sev == 'CF') {
         cfCount++;
@@ -186,70 +467,75 @@ class ManagerMisSyncService {
         aobsCount++;
       }
 
-      final penalty = severityWeight(sev);
-      final ncCategory = (task[CanonicalSchema.ncCategory] ??
-              task['nc_category_name'] ??
-              '')
-          .toString()
-          .trim()
-          .toLowerCase();
-      final rootCause = (task[CanonicalSchema.rootCause] ?? '')
-          .toString()
-          .trim()
-          .toLowerCase();
+      final penalty = config.weightForSeverity(sev);
+      final ncCategoryId = CanonicalSchema.readNcCategoryId(task);
+      final ncCategory = CanonicalSchema.readNcCategory(task);
+      final rootCause = CanonicalSchema.readRootCause(task).toLowerCase();
 
-      var isWorkmanPenalty = false;
-      if (ncCategory.isNotEmpty &&
-          workmanPenaltyByNcCategory.containsKey(ncCategory)) {
-        isWorkmanPenalty = workmanPenaltyByNcCategory[ncCategory] == true;
-      } else if (rootCause.contains('workman')) {
+      var isWorkmanPenalty = config.isWorkmanCategory(
+        ncCategory,
+        workmanPenaltyByNcCategory,
+        ncCategoryId: ncCategoryId,
+      );
+      if (!isWorkmanPenalty &&
+          ncCategory.isEmpty &&
+          ncCategoryId.isEmpty &&
+          rootCause.contains('workman')) {
+        isWorkmanPenalty = true;
+      } else if (!isWorkmanPenalty &&
+          !workmanPenaltyByNcCategory.containsKey(ncCategory.toLowerCase()) &&
+          !workmanPenaltyByNcCategory.containsKey(ncCategoryId.toLowerCase()) &&
+          rootCause.contains('workman')) {
         isWorkmanPenalty = true;
       }
       final workmanPenalty = isWorkmanPenalty ? penalty : 0;
 
-      final rawRef = (task[CanonicalSchema.referenceName] ??
-              task['reference_id'] ??
-              '')
-          .toString()
-          .trim();
-      final groupKey = (rawRef.isEmpty ||
-              rawRef.toLowerCase() == 'n/a' ||
-              rawRef.toLowerCase() == 'loading...')
-          ? 'task_${entry.key}'
-          : rawRef.toLowerCase();
+      if (config.groupByReference) {
+        final refId = CanonicalSchema.readReferenceId(task).trim();
+        final rawRef =
+            CanonicalSchema.readReferenceName(task).trim().toLowerCase();
+        final normRef = (rawRef.isEmpty ||
+                rawRef == '-' ||
+                rawRef == 'none' ||
+                rawRef == 'n/a' ||
+                rawRef == 'loading...')
+            ? ''
+            : rawRef;
+        final groupKey = refId.isNotEmpty
+            ? 'id:$refId'
+            : (normRef.isNotEmpty ? 'name:$normRef' : 'task_${entry.key}');
 
-      final prevOverall = maxOverallByRef[groupKey] ?? 0;
-      if (penalty > prevOverall) {
-        maxOverallByRef[groupKey] = penalty;
+        final prevOverall = maxOverallByRef[groupKey] ?? 0;
+        if (penalty > prevOverall) {
+          maxOverallByRef[groupKey] = penalty;
+        }
+        final prevWorkman = maxWorkmanByRef[groupKey] ?? 0;
+        if (workmanPenalty > prevWorkman) {
+          maxWorkmanByRef[groupKey] = workmanPenalty;
+        }
+      } else {
+        ungroupedOverallPenalty += penalty;
+        ungroupedWorkmanPenalty += workmanPenalty;
       }
-      final prevWorkman = maxWorkmanByRef[groupKey] ?? 0;
-      if (workmanPenalty > prevWorkman) {
-        maxWorkmanByRef[groupKey] = workmanPenalty;
+    }
+
+    var totalOverallPenalty = ungroupedOverallPenalty;
+    var totalWorkmanPenalty = ungroupedWorkmanPenalty;
+    if (config.groupByReference) {
+      for (final p in maxOverallByRef.values) {
+        totalOverallPenalty += p;
+      }
+      for (final p in maxWorkmanByRef.values) {
+        totalWorkmanPenalty += p;
       }
     }
 
-    var totalOverallPenalty = 0;
-    for (final p in maxOverallByRef.values) {
-      totalOverallPenalty += p;
-    }
-
-    var totalWorkmanPenalty = 0;
-    for (final p in maxWorkmanByRef.values) {
-      totalWorkmanPenalty += p;
-    }
-
-    final overallScore = getAssessmentScore(totalOverallPenalty);
-    final workmanScore = getAssessmentScore(totalWorkmanPenalty);
-    final overallCompliance = double.parse(
-      (100.0 - (totalOverallPenalty * 100.0 / 75.0))
-          .clamp(0.0, 100.0)
-          .toStringAsFixed(1),
-    );
-    final workmanCompliance = double.parse(
-      (100.0 - (totalWorkmanPenalty * 100.0 / 75.0))
-          .clamp(0.0, 100.0)
-          .toStringAsFixed(1),
-    );
+    final overallScore = config.calculateAssessmentScore(totalOverallPenalty);
+    final workmanScore = config.calculateAssessmentScore(totalWorkmanPenalty);
+    final overallCompliance =
+        config.calculateCompliancePercentage(totalOverallPenalty);
+    final workmanCompliance =
+        config.calculateCompliancePercentage(totalWorkmanPenalty);
 
     return AuditScoreSummary(
       overallScore: overallScore,
@@ -270,10 +556,13 @@ class ManagerMisSyncService {
   }
 
   /// Fetches NC Category workman-penalty configuration from `audit_configs/nc_categories`.
-  Future<Map<String, bool>> loadWorkmanPenaltyMap() async {
+  Future<Map<String, bool>> loadWorkmanPenaltyMap({
+    FirebaseFirestore? firestore,
+  }) async {
     final result = <String, bool>{};
     try {
-      final doc = await FirebaseFirestore.instance
+      final db = firestore ?? FirebaseFirestore.instance;
+      final doc = await db
           .collection('audit_configs')
           .doc('nc_categories')
           .get()
@@ -284,12 +573,20 @@ class ManagerMisSyncService {
       if (items is List) {
         for (final rawItem in items) {
           if (rawItem is Map) {
+            final isWorkman = rawItem['is_workman_penalty'] == true;
+            final id = (rawItem['id'] ?? rawItem['nc_category_id'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
             final name = (rawItem['name'] ?? rawItem['label'] ?? '')
                 .toString()
                 .trim()
                 .toLowerCase();
+            if (id.isNotEmpty) {
+              result[id] = isWorkman;
+            }
             if (name.isNotEmpty) {
-              result[name] = rawItem['is_workman_penalty'] == true;
+              result[name] = isWorkman;
             }
           }
         }
@@ -300,61 +597,229 @@ class ManagerMisSyncService {
     return result;
   }
 
+  /// Loads `audit_configs/root_causes` and returns lowercase IDs/labels whose
+  /// `is_material` flag is `true`.
+  Future<Set<String>> _loadRootCauseMaterialSet({
+    FirebaseFirestore? firestore,
+  }) async {
+    final result = <String>{};
+    try {
+      final db = firestore ?? FirebaseFirestore.instance;
+      final doc = await db
+          .collection('audit_configs')
+          .doc('root_causes')
+          .get()
+          .timeout(const Duration(seconds: 6));
+      final items = doc.data()?['items'];
+      if (items is List) {
+        for (final rawItem in items) {
+          if (rawItem is Map && rawItem['is_material'] == true) {
+            for (final key in const [
+              'id',
+              'root_cause_id',
+              'label',
+              'name',
+              'title',
+            ]) {
+              final val = (rawItem[key] ?? '').toString().trim().toLowerCase();
+              if (val.isNotEmpty) {
+                result.add(val);
+              }
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('ManagerMisSyncService: root_causes load notice: $e');
+    }
+    return result;
+  }
+
   /// Flattens and syncs all Not OK findings of an approved audit to `SQA RIQMA MIS`.
   Future<AuditScoreSummary> syncAuditToMIS({
     required String auditId,
     required Map<String, dynamic> auditDocData,
     required String approvedByName,
+    FirebaseFirestore? firestore,
+    bool forceRefreshConfig = false,
   }) async {
     final rawAuditData = auditDocData['audit_data'];
     final auditData = rawAuditData is Map
         ? Map<String, dynamic>.from(rawAuditData)
         : <String, dynamic>{};
 
-    final workmanMap = await loadWorkmanPenaltyMap();
+    final db = firestore ?? FirebaseFirestore.instance;
+    late final MisScoringConfig scoringConfig;
+    late final Map<String, bool> workmanMap;
+    late final Set<String> materialRootCauses;
+    await Future.wait([
+      CanonicalSchema.preloadMasterLookups(
+        firestore: db,
+        forceRefresh: forceRefreshConfig,
+      ),
+      loadScoringConfig(
+        forceRefresh: forceRefreshConfig,
+        firestore: db,
+      ).then((v) => scoringConfig = v),
+      loadWorkmanPenaltyMap(firestore: db).then((v) => workmanMap = v),
+      _loadRootCauseMaterialSet(firestore: db)
+          .then((v) => materialRootCauses = v),
+    ]);
+
     final summary = computeScoreSummary(
       auditData: auditData,
       workmanPenaltyByNcCategory: workmanMap,
+      scoringConfig: scoringConfig,
     );
 
-    final firestore = FirebaseFirestore.instance;
-    final misCollection = firestore.collection('SQA RIQMA MIS');
+    final misCollection = db.collection('SQA RIQMA MIS');
 
-    // Best-effort site metadata lookup (district, warehouse_code)
+    // Canonical IDs from audit header
+    final stateId = CanonicalSchema.readStateId(auditDocData);
+    var zoneId = CanonicalSchema.readZoneId(auditDocData);
+    final siteId = CanonicalSchema.readSiteId(auditDocData);
+    final customerId = CanonicalSchema.readCustomerId(auditDocData);
+    final turbineRawId = CanonicalSchema.readTurbineRawId(auditDocData);
+    final turbineModelId = CanonicalSchema.readTurbineModelId(auditDocData);
+    final auditorId = CanonicalSchema.readAuditorId(auditDocData);
+
+    // Best-effort master metadata lookup (district, warehouse_code, zone, turbine details)
     var district = (auditDocData['district'] ?? '').toString().trim();
     var warehouseCode = (auditDocData['warehouse_code'] ??
             auditDocData['whs_code'] ??
             '')
         .toString()
         .trim();
+    var zone = CanonicalSchema.firstNonEmpty([
+      auditDocData['zone'],
+      auditDocData['zone_name'],
+    ], ignorePlaceholder: false);
+    var wtgCategory = (auditDocData['wtg_category'] ?? '').toString().trim();
+    var turbineModel = CanonicalSchema.readTurbineModel(auditDocData);
+    var turbineMake = (auditDocData['turbine_make'] ?? '').toString().trim();
+    var turbineRating = CanonicalSchema.firstNonEmpty([
+      auditDocData['turbine_rating'],
+      auditDocData['rating_kw'],
+      auditDocData['wtg_rating'],
+    ], ignorePlaceholder: false);
 
-    final siteId = (auditDocData['site_id'] ?? '').toString().trim();
+    final masterLookups = <Future<void>>[];
     if ((district.isEmpty || warehouseCode.isEmpty) && siteId.isNotEmpty) {
+      masterLookups.add(() async {
+        try {
+          final siteDoc = await db
+              .collection('sites')
+              .doc(siteId)
+              .get()
+              .timeout(const Duration(seconds: 5));
+          final siteData = siteDoc.data();
+          if (siteData != null) {
+            if (district.isEmpty) {
+              district = (siteData['district'] ?? '').toString().trim();
+            }
+            if (warehouseCode.isEmpty) {
+              warehouseCode =
+                  (siteData['whs_code'] ?? siteData['warehouse_code'] ?? '')
+                      .toString()
+                      .trim();
+            }
+            if (zoneId.isEmpty) {
+              zoneId = CanonicalSchema.readZoneId(siteData);
+            }
+          }
+        } catch (_) {}
+      }());
+    }
+    if (zone.isEmpty && stateId.isNotEmpty) {
+      masterLookups.add(() async {
+        try {
+          final stateDoc = await db
+              .collection('states')
+              .doc(stateId)
+              .get()
+              .timeout(const Duration(seconds: 5));
+          final stateData = stateDoc.data();
+          if (stateData != null) {
+            zone = CanonicalSchema.firstNonEmpty([
+              stateData['zone'],
+              stateData['zone_name'],
+            ], ignorePlaceholder: false);
+            if (zoneId.isEmpty) {
+              zoneId = CanonicalSchema.readZoneId(stateData);
+            }
+          }
+        } catch (_) {}
+      }());
+    }
+    if ((turbineMake.isEmpty || turbineModel.isEmpty || turbineRating.isEmpty) &&
+        turbineModelId.isNotEmpty) {
+      masterLookups.add(() async {
+        try {
+          final modelDoc = await db
+              .collection('turbinemodel')
+              .doc(turbineModelId)
+              .get()
+              .timeout(const Duration(seconds: 5));
+          final modelData = modelDoc.data();
+          if (modelData != null) {
+            if (turbineMake.isEmpty) {
+              turbineMake = (modelData['turbine_make'] ?? '').toString().trim();
+            }
+            if (turbineModel.isEmpty) {
+              turbineModel = CanonicalSchema.firstNonEmpty([
+                modelData['turbine_model'],
+                modelData['model_name'],
+                modelData['name'],
+              ], ignorePlaceholder: false);
+            }
+            if (turbineRating.isEmpty) {
+              turbineRating =
+                  (modelData['turbine_rating'] ?? '').toString().trim();
+            }
+          }
+        } catch (_) {}
+      }());
+    }
+    if (wtgCategory.isEmpty && turbineRawId.isNotEmpty) {
+      masterLookups.add(() async {
+        try {
+          final tDoc = await db
+              .collection('turbinename')
+              .doc(turbineRawId)
+              .get()
+              .timeout(const Duration(seconds: 5));
+          if (tDoc.exists) {
+            wtgCategory =
+                (tDoc.data()?['wtg_category'] ?? 'Existing').toString().trim();
+          }
+        } catch (_) {}
+      }());
+    }
+    if (masterLookups.isNotEmpty) {
+      await Future.wait(masterLookups);
+    }
+    if (zone.isEmpty && zoneId.isNotEmpty) {
       try {
-        final siteDoc = await firestore
-            .collection('sites')
-            .doc(siteId)
+        final zoneDoc = await db
+            .collection('zones')
+            .doc(zoneId)
             .get()
             .timeout(const Duration(seconds: 5));
-        final siteData = siteDoc.data();
-        if (siteData != null) {
-          if (district.isEmpty) {
-            district = (siteData['district'] ?? '').toString().trim();
-          }
-          if (warehouseCode.isEmpty) {
-            warehouseCode =
-                (siteData['whs_code'] ?? siteData['warehouse_code'] ?? '')
-                    .toString()
-                    .trim();
-          }
+        final zData = zoneDoc.data();
+        if (zData != null) {
+          zone = CanonicalSchema.firstNonEmpty([
+            zData['name'],
+            zData['zone'],
+            zData['zone_name'],
+          ], ignorePlaceholder: false);
         }
       } catch (_) {}
     }
+    if (wtgCategory.isEmpty) {
+      wtgCategory = 'Existing';
+    }
 
-    final auditDt = CanonicalSchema.parseDate(auditDocData['timestamp']) ??
-        CanonicalSchema.parseDate(auditDocData['actual_date_maintenance']) ??
-        CanonicalSchema.parseDate(auditDocData['created_at']) ??
-        DateTime.now();
+    final auditDt = CanonicalSchema.readAuditDate(auditDocData) ?? DateTime.now();
 
     final financialYear =
         (auditDocData['financial_year'] ?? '').toString().trim().isNotEmpty
@@ -362,40 +827,36 @@ class ManagerMisSyncService {
             : getFinancialYearLabel(auditDt);
     final auditDateStr = DateFormat('dd.MM.yyyy').format(auditDt);
 
-    final stateName = CanonicalSchema.firstNonEmpty([
-      auditDocData['state'],
-      auditDocData['state_name'],
-    ]);
-    final siteName = CanonicalSchema.firstNonEmpty([
-      auditDocData['site'],
-      auditDocData['site_name'],
-    ]);
-    final turbineNo = CanonicalSchema.firstNonEmpty([
-      auditDocData['turbine'],
-      auditDocData['turbine_name'],
-      auditDocData['turbine_id'],
-    ]);
-    final turbineModel = CanonicalSchema.firstNonEmpty([
-      auditDocData['turbine_model'],
-      auditDocData['turbine_model_name'],
-    ]);
-    final turbineMake = (auditDocData['turbine_make'] ?? '').toString().trim();
-    final turbineRating = CanonicalSchema.firstNonEmpty([
-      auditDocData['rating_kw'],
-      auditDocData['wtg_rating'],
-    ]);
-    final customer = (auditDocData['customer_name'] ?? '').toString().trim();
+    final stateName = CanonicalSchema.readStateName(auditDocData);
+    final siteName = CanonicalSchema.readSiteName(auditDocData);
+    final turbineName = CanonicalSchema.readTurbineName(auditDocData);
+    final customerName = CanonicalSchema.readCustomerName(auditDocData);
     final pmType = (auditDocData['maintenance_type'] ?? '').toString().trim();
-    final pmLead = (auditDocData['pm_lead'] ?? '').toString().trim();
-    final rawPmTeam = auditDocData['pm_team'];
+    final pmLead = CanonicalSchema.firstNonEmpty([
+      auditDocData['pm_lead'],
+      auditDocData['pm_team_leader'],
+    ], ignorePlaceholder: false);
+    final rawPmTeam =
+        auditDocData['pm_team'] ?? auditDocData['pm_team_members'];
     final pmTeam = rawPmTeam is List
-        ? rawPmTeam.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).join(', ')
+        ? rawPmTeam
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty)
+            .join(', ')
         : (rawPmTeam?.toString().trim() ?? '');
 
-    final pmPlanDateDt = CanonicalSchema.parseDate(auditDocData['plan_date_maintenance']);
-    final pmDoneDateDt = CanonicalSchema.parseDate(auditDocData['actual_date_maintenance']);
-    final pmPlanDateStr = pmPlanDateDt != null ? DateFormat('dd.MM.yyyy').format(pmPlanDateDt) : '';
-    final pmDoneDateStr = pmDoneDateDt != null ? DateFormat('dd.MM.yyyy').format(pmDoneDateDt) : '';
+    final pmPlanDateDt = CanonicalSchema.parseDate(
+      auditDocData['plan_date_maintenance'] ??
+          auditDocData['plan_date_of_maintenance'],
+    );
+    final pmDoneDateDt = CanonicalSchema.parseDate(
+      auditDocData['actual_date_maintenance'] ??
+          auditDocData['actual_date_of_maintenance'],
+    );
+    final pmPlanDateStr =
+        pmPlanDateDt != null ? DateFormat('dd.MM.yyyy').format(pmPlanDateDt) : '';
+    final pmDoneDateStr =
+        pmDoneDateDt != null ? DateFormat('dd.MM.yyyy').format(pmDoneDateDt) : '';
 
     // Prepare desired MIS records for all Not OK tasks
     final targetMisDocs = <String, Map<String, dynamic>>{};
@@ -403,86 +864,137 @@ class ManagerMisSyncService {
     for (final entry in auditData.entries) {
       if (entry.value is! Map) continue;
       final task = Map<String, dynamic>.from(entry.value as Map);
-      final status = (task['status'] ?? '').toString().trim().toLowerCase();
-      if (status != 'not ok') continue;
+      if (!CanonicalSchema.isGenuineNcTask(task)) continue;
 
       final taskKey = entry.key;
       final docId = '${auditId}_$taskKey';
 
-      final sev = normalizeSeverity(CanonicalSchema.readSeverity(task));
-      final penalty = severityWeight(sev);
-      final ncCategory = (task[CanonicalSchema.ncCategory] ??
-              task['nc_category_name'] ??
-              '')
-          .toString()
-          .trim();
-      final rootCause =
-          (task[CanonicalSchema.rootCause] ?? '').toString().trim();
+      final taskId = CanonicalSchema.readTaskId(task);
+      final mainCategoryId = CanonicalSchema.readMainCategoryId(task);
+      final subCategoryId = CanonicalSchema.readSubCategoryId(task);
+      final referenceId = CanonicalSchema.readReferenceId(task);
+      final ncCategoryId = CanonicalSchema.readNcCategoryId(task);
+      final rootCauseId = CanonicalSchema.readRootCauseId(task);
+      final materialStatusId = CanonicalSchema.readMaterialStatusId(task);
 
-      var isWorkman = false;
-      if (ncCategory.isNotEmpty &&
-          workmanMap.containsKey(ncCategory.toLowerCase())) {
-        isWorkman = workmanMap[ncCategory.toLowerCase()] == true;
-      } else if (rootCause.toLowerCase().contains('workman')) {
+      final mainCategory = CanonicalSchema.readCategory(task);
+      final subCategory = CanonicalSchema.readSubCategory(task);
+      final referenceName = CanonicalSchema.readReferenceName(task);
+      final checkpoint = CanonicalSchema.readCheckpoint(task);
+      final observation = CanonicalSchema.readObservation(task);
+      final sev = normalizeSeverity(CanonicalSchema.readSeverityRaw(task));
+      final ratingCategory = sev == 'CF' ? 3 : (sev == 'MCF' ? 2 : 1);
+      final penalty = scoringConfig.weightForSeverity(sev);
+      final ncCategory = CanonicalSchema.readNcCategory(task);
+      final rootCause = CanonicalSchema.readRootCause(task);
+
+      var isWorkman = scoringConfig.isWorkmanCategory(
+        ncCategory,
+        workmanMap,
+        ncCategoryId: ncCategoryId,
+      );
+      if (!isWorkman &&
+          !workmanMap.containsKey(ncCategory.toLowerCase()) &&
+          !workmanMap.containsKey(ncCategoryId.toLowerCase()) &&
+          rootCause.toLowerCase().contains('workman')) {
         isWorkman = true;
       }
 
-      final isCorrected = task['is_corrected'] == true;
+      final isMaterialRelated = task['is_material_related'] == true ||
+          (rootCauseId.isNotEmpty &&
+              materialRootCauses.contains(rootCauseId.toLowerCase())) ||
+          (rootCause.isNotEmpty &&
+              materialRootCauses.contains(rootCause.toLowerCase())) ||
+          rootCause.toLowerCase().contains('material');
+
+      final closedDuringAudit = CanonicalSchema.isClosedDuringAudit(task);
+      final isClosed = CanonicalSchema.isNcClosed(task);
+      final statusStr = isClosed ? 'Closed' : 'Open';
       final targetDt = CanonicalSchema.parseDate(task['target_date']);
-      final closureDt =
-          CanonicalSchema.parseDate(task[CanonicalSchema.closureDate]) ??
-              (isCorrected ? auditDt : null);
+      final closureDt = CanonicalSchema.readClosureDate(task) ??
+          (isClosed ? auditDt : null);
 
       var daysTaken = 0;
-      if (closureDt != null) {
+      if (isClosed && closureDt != null) {
         final diff = closureDt.difference(auditDt).inDays;
         daysTaken = diff < 0 ? 0 : diff;
       }
+
+      final closureRemark = CanonicalSchema.readClosureRemark(task);
+      final actionPlan = CanonicalSchema.readActionPlan(task);
+      final piStatus = CanonicalSchema.firstNonEmpty([
+        task[CanonicalSchema.piStatus],
+        CanonicalSchema.readMaterialStatus(task),
+      ], ignorePlaceholder: false);
+      final piNumber = (task[CanonicalSchema.piNumber] ?? '').toString().trim();
+      final piDateDt = CanonicalSchema.parseDate(task['pi_date']);
+      final piDateStr =
+          piDateDt != null ? DateFormat('dd.MM.yyyy').format(piDateDt) : '';
 
       final findingPhotos = CanonicalSchema.readAuditPhotos(task);
       final closurePhotos = CanonicalSchema.readClosurePhotos(task);
 
       targetMisDocs[docId] = <String, dynamic>{
         'doc_id': docId,
+        // Canonical IDs
         'audit_id': auditId,
+        'task_key': taskKey,
+        'task_id': taskId,
         'audit_unique_id': CanonicalSchema.readAuditUniqueId(auditDocData),
         'nc_unique_id': CanonicalSchema.readNcUniqueId(task),
-        'task_key': taskKey,
+        'state_id': stateId,
+        'zone_id': zoneId,
+        'site_id': siteId,
+        'customer_id': customerId,
+        'turbine_id': turbineRawId,
+        'turbine_model_id': turbineModelId,
+        'main_category_id': mainCategoryId,
+        'sub_category_id': subCategoryId,
+        'reference_id': referenceId,
+        'nc_category_id': ncCategoryId,
+        'root_cause_id': rootCauseId,
+        'material_status_id': materialStatusId,
+        'auditor_id': auditorId,
+        // Canonical Fields
         'financial_year': financialYear,
         'audit_date': auditDateStr,
-        'state': stateName,
-        'site': siteName,
+        'state_name': stateName,
+        'site_name': siteName,
         'district': district,
+        'zone': zone,
         'warehouse_code': warehouseCode,
-        'turbine_no': turbineNo,
+        'customer_name': customerName,
+        'turbine_name': turbineName,
+        'wtg_category': wtgCategory,
         'turbine_make': turbineMake,
         'turbine_model': turbineModel,
         'turbine_rating': turbineRating,
-        'customer': customer,
-        'main_category': (task['main_category_name'] ??
-                task[CanonicalSchema.category] ??
-                '')
-            .toString()
-            .trim(),
-        'sub_category': CanonicalSchema.readSubCategory(task),
-        'task_description': CanonicalSchema.readCheckpoint(task),
-        'observation_summary': CanonicalSchema.readObservation(task),
-        'severity_classification': sev,
+        'main_category': mainCategory,
+        'sub_category': subCategory,
+        'reference_name': referenceName,
+        'checkpoint': checkpoint,
+        'observation': observation,
+        'severity': sev,
+        'rating_category': ratingCategory,
         'nc_category': ncCategory,
         'root_cause': rootCause,
-        'is_material_related': rootCause.toLowerCase().contains('material'),
-        'pi_number': (task['pi_number'] ?? '').toString().trim(),
-        'pi_status': (task['pi_status'] ?? '').toString().trim(),
-        'status': isCorrected ? 'Close' : 'Open',
-        'action_plan':
-            (task[CanonicalSchema.actionPlan] ?? '').toString().trim(),
+        'is_material_related': isMaterialRelated,
+        'pi_status': piStatus,
+        'pi_number': piNumber,
+        'pi_date': piDateStr,
+        'closed_during_audit': closedDuringAudit,
+        'is_closed': isClosed,
+        'status': statusStr,
+        'action_plan': actionPlan,
         'plan_date':
             targetDt != null ? DateFormat('dd.MM.yyyy').format(targetDt) : '',
-        'date_of_closure':
-            closureDt != null ? DateFormat('dd.MM.yyyy').format(closureDt) : '',
-        'action_taken': CanonicalSchema.readClosureRemark(task),
+        'date_of_closure': isClosed && closureDt != null
+            ? DateFormat('dd.MM.yyyy').format(closureDt)
+            : '',
+        'closure_remark': closureRemark,
         'days_taken': daysTaken,
         'finding_photos': findingPhotos,
+        'closure_photos': closurePhotos,
         'closure_photo': closurePhotos.isNotEmpty ? closurePhotos.first : '',
         'pm_type': pmType,
         'pm_lead': pmLead,
@@ -493,6 +1005,24 @@ class ManagerMisSyncService {
         'overall_compliance_pct': summary.overallCompliance,
         'workman_score': summary.workmanScore,
         'workman_compliance_pct': summary.workmanCompliance,
+        'sync_timestamp': FieldValue.serverTimestamp(),
+        // Backwards-Compatible Mirror Keys
+        'fy': financialYear,
+        'state': stateName,
+        'site': siteName,
+        'turbine_no': turbineName,
+        'turbine_rating_mw': turbineRating,
+        'customer': customerName,
+        'main_head': mainCategory,
+        'sub_component': subCategory,
+        'task_description': checkpoint,
+        'finding': observation,
+        'observation_summary': observation,
+        'criticality': sev,
+        'severity_classification': sev,
+        'action_taken': closureRemark,
+        'sub_status': sev,
+        // Manager approval metadata
         'workman_penalty_applied': isWorkman ? penalty : 0,
         'approved_by_manager': approvedByName,
         'approval_timestamp': FieldValue.serverTimestamp(),
@@ -524,13 +1054,13 @@ class ManagerMisSyncService {
 
     for (var i = 0; i < ops.length; i += _maxBatchOps) {
       final end = (i + _maxBatchOps < ops.length) ? i + _maxBatchOps : ops.length;
-      final batch = firestore.batch();
+      final batch = db.batch();
       for (var j = i; j < end; j++) {
         final op = ops[j];
         if (op.isDelete) {
           batch.delete(op.ref);
         } else {
-          batch.set(op.ref, op.data!);
+          batch.set(op.ref, op.data!, SetOptions(merge: true));
         }
       }
       await batch.commit();

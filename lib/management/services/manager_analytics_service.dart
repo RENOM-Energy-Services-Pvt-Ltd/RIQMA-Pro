@@ -1,3 +1,4 @@
+import '../../utils/canonical_schema.dart';
 import 'manager_audit_service.dart';
 import 'manager_mis_sync_service.dart';
 import 'manager_planning_service.dart';
@@ -243,6 +244,11 @@ class ManagementAnalyticsReport {
 /// Pure aggregation engine for executive analytics & dashboard KPIs.
 class ManagerAnalyticsService {
   ManagerAnalyticsService._();
+
+  /// Preloads master ID-to-label lookup caches for analytics aggregation.
+  static Future<void> preloadMasterLookups({bool forceRefresh = false}) {
+    return CanonicalSchema.preloadMasterLookups(forceRefresh: forceRefresh);
+  }
 
   static const List<(int month, String label)> _fyMonths = [
     (4, 'Apr'),

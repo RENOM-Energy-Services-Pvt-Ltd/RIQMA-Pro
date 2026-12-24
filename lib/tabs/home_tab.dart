@@ -929,7 +929,7 @@ class HomeTab extends StatelessWidget {
             }
           }
 
-          // 2. Closure / OSC & Evidence Photos (canonical + legacy)
+          // 2. Closure & Evidence Photos (canonical + legacy)
           for (final url in CanonicalSchema.readClosurePhotos(task)) {
             if (!photoList.contains(url)) photoList.add(url);
           }
@@ -978,7 +978,7 @@ class HomeTab extends StatelessWidget {
         observation.isNotEmpty ? observation : 'No NC observation recorded.';
     final remarks = (nc['remarks'] ?? '').toString().trim();
     final photos = (nc['collected_photos'] as List<String>?) ?? [];
-    final isCorrected = nc['is_corrected'] == true;
+    final isCorrected = CanonicalSchema.isClosedDuringAudit(nc);
     final closureRemark = CanonicalSchema.readClosureRemark(nc);
 
     return Container(
@@ -1095,7 +1095,7 @@ class HomeTab extends StatelessWidget {
             ),
           ],
 
-          // On-the-spot Correction
+          // Closure During Audit
           if (isCorrected) ...[
             const SizedBox(height: 8),
             Container(

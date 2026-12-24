@@ -592,7 +592,7 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
                     const SizedBox(height: 10),
                     _buildSeverityLegendItem(
                       context: context,
-                      label: 'MCF (Moderate Critical Finding)',
+                      label: 'MCF (Major Critical Finding)',
                       count: mcfCount,
                       total: totalOpen,
                       color: const Color(0xFF1565C0),

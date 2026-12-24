@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../core/auth/user_session_provider.dart';
@@ -34,6 +36,9 @@ class PlanItem {
 
   /// Assigned auditor ID.
   final String auditorId;
+
+  /// Assigned auditor UIDs (`auditor_uids` array).
+  final List<String> auditorUids;
 
   /// Assigned auditor display names.
   final String auditorDisplay;
@@ -72,7 +77,44 @@ class PlanItem {
     required this.rejectionReason,
     required this.linkedAuditId,
     required this.approvedByName,
+    this.auditorUids = const <String>[],
   });
+
+  /// Matches this plan against an auditor by `auditor_id` / `auditor_uids`
+  /// first, falling back to `auditors` / `auditor_name` only when no UID
+  /// identifiers are present on the plan.
+  bool matchesAuditor({
+    Iterable<String> auditorIds = const <String>[],
+    String? auditorName,
+  }) {
+    final normalizedIds = auditorIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final planIds = <String>{
+      if (auditorId.trim().isNotEmpty) auditorId.trim(),
+      ...auditorUids.map((id) => id.trim()).where((id) => id.isNotEmpty),
+    };
+
+    if (planIds.isNotEmpty) {
+      if (normalizedIds.isEmpty) return false;
+      return normalizedIds.any(planIds.contains);
+    }
+
+    final targetName = (auditorName ?? '').trim().toLowerCase();
+    if (targetName.isEmpty) return false;
+
+    final rawAuditors = raw['auditors'];
+    if (rawAuditors is List) {
+      for (final entry in rawAuditors) {
+        if (entry.toString().trim().toLowerCase() == targetName) {
+          return true;
+        }
+      }
+    }
+    final singleName = (raw['auditor_name'] ?? '').toString().trim().toLowerCase();
+    return singleName.isNotEmpty && singleName == targetName;
+  }
 
   /// Constructs a [PlanItem] from a Firestore document map.
   factory PlanItem.fromMap(String id, Map<String, dynamic> data) {
@@ -83,6 +125,18 @@ class PlanItem {
             .where((s) => s.isNotEmpty)
             .join(', ')
         : '';
+
+    final rawUids = data['auditor_uids'];
+    final parsedUids = rawUids is Iterable
+        ? rawUids
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
+        : const <String>[];
+    final primaryAuditorId = CanonicalSchema.readAuditorId(data);
+    final resolvedAuditorId = primaryAuditorId.isNotEmpty
+        ? primaryAuditorId
+        : (parsedUids.isNotEmpty ? parsedUids.first : '');
 
     final rawCount = data['number_of_turbines'];
     final rawTurbines = data['turbines'];
@@ -95,26 +149,20 @@ class PlanItem {
 
     final linked = data['linked_audit_id']?.toString().trim();
 
+    final resolvedState = CanonicalSchema.readStateName(data);
+    final resolvedSite = CanonicalSchema.readSiteName(data);
+    final resolvedModel = CanonicalSchema.readTurbineModel(data);
+
     return PlanItem(
       id: id,
       raw: data,
-      state: CanonicalSchema.firstNonEmpty([
-        data['state_name'],
-        data['state'],
-      ]),
-      siteName: CanonicalSchema.firstNonEmpty([
-        data['site_name'],
-        data['site'],
-        'Unknown Site',
-      ]),
-      turbineModel: CanonicalSchema.firstNonEmpty([
-        data['turbine_model'],
-        data['model_name'],
-        data['model'],
-        'Unknown Model',
-      ]),
+      state: resolvedState,
+      siteName: resolvedSite.isNotEmpty ? resolvedSite : 'Unknown Site',
+      turbineModel:
+          resolvedModel.isNotEmpty ? resolvedModel : 'Unknown Model',
       numberOfTurbines: turbineCount,
-      auditorId: (data['auditor_id'] ?? '').toString().trim(),
+      auditorId: resolvedAuditorId,
+      auditorUids: parsedUids,
       auditorDisplay: CanonicalSchema.firstNonEmpty([
         auditorsJoined,
         data['auditor_name'],
@@ -154,11 +202,22 @@ class ManagerPlanningService {
     return PlanStatusBucket.pending;
   }
 
-  /// Streams all plans in `planning_data`, filtered by optional [assignedState].
-  Stream<List<PlanItem>> watchPlans({String? assignedState}) {
+  /// Streams all plans in `planning_data`, filtered by optional [assignedState],
+  /// [assignedStateId], or auditor match ([auditorIds] / [auditorName]).
+  Stream<List<PlanItem>> watchPlans({
+    String? assignedState,
+    String? assignedStateId,
+    Iterable<String> auditorIds = const <String>[],
+    String? auditorName,
+  }) {
+    unawaited(CanonicalSchema.preloadMasterLookups());
     final hasStateFilter =
         !UserSessionProvider.isNonTerritorialState(assignedState);
     final targetState = assignedState?.trim().toLowerCase() ?? '';
+    final targetStateId = (assignedStateId ?? '').trim();
+    final hasAuditorFilter =
+        auditorIds.any((id) => id.trim().isNotEmpty) ||
+        (auditorName != null && auditorName.trim().isNotEmpty);
 
     return FirebaseFirestore.instance
         .collection('planning_data')
@@ -167,15 +226,28 @@ class ManagerPlanningService {
       final items = <PlanItem>[];
       for (final doc in snapshot.docs) {
         final data = doc.data();
-        if (hasStateFilter) {
-          final docState =
-              CanonicalSchema.firstNonEmpty([data['state_name'], data['state']])
-                  .toLowerCase();
-          if (docState.isNotEmpty && docState != targetState) {
-            continue;
+        if (hasStateFilter || targetStateId.isNotEmpty) {
+          final docStateId = CanonicalSchema.readStateId(data);
+          if (targetStateId.isNotEmpty && docStateId.isNotEmpty) {
+            if (docStateId != targetStateId) continue;
+          } else {
+            final docState = CanonicalSchema.readStateName(data).toLowerCase();
+            if (hasStateFilter &&
+                docState.isNotEmpty &&
+                docState != targetState) {
+              continue;
+            }
           }
         }
-        items.add(PlanItem.fromMap(doc.id, data));
+        final item = PlanItem.fromMap(doc.id, data);
+        if (hasAuditorFilter &&
+            !item.matchesAuditor(
+              auditorIds: auditorIds,
+              auditorName: auditorName,
+            )) {
+          continue;
+        }
+        items.add(item);
       }
 
       items.sort((a, b) {

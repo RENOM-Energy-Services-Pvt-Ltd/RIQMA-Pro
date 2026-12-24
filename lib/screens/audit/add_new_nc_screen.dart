@@ -50,18 +50,24 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
   late TextEditingController _closureRemarkController;
 
   String? _selectedReference;
+  String? _selectedReferenceId;
   final List<String> _references = [];
+  final Map<String, String> _referenceIds = {};
   bool _isLoadingReferences = true;
 
   // Status is null by default: Neither OK nor Not OK is pre-selected
   String? _status;
   String? _subStatus;
   String? _selectedRootCause;
+  String? _selectedRootCauseId;
+  String? _selectedNcCategory;
+  String? _selectedNcCategoryId;
   final List<String> _photos = [];
   bool _isCorrected = false;
   String? _closurePhotoPath;
 
-  List<String> _rootCauses = [];
+  List<Map<String, dynamic>> _rootCauses = [];
+  List<Map<String, String>> _ncCategories = [];
   bool _isClosureFormOpen = false;
   late FocusNode _observationFocusNode;
 
@@ -91,9 +97,12 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       text: CanonicalSchema.readClosureRemark(data),
     );
 
-    _selectedReference = (data['reference_name'] as String?) ??
-        (data['referenceoftask'] as String?) ??
-        widget.initialReference;
+    final initialRefName = CanonicalSchema.readReferenceName(data);
+    _selectedReference = initialRefName.isNotEmpty
+        ? initialRefName
+        : widget.initialReference;
+    final initialRefId = CanonicalSchema.readReferenceId(data);
+    _selectedReferenceId = initialRefId.isNotEmpty ? initialRefId : null;
 
     if (data.containsKey('status') && data['status'] != null && data['status'].toString().isNotEmpty) {
       _status = data['status'].toString();
@@ -101,20 +110,25 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       _status = null; // Unselected by default
     }
 
-    if (data.containsKey('sub_status') && data['sub_status'] != null) {
-      _subStatus = data['sub_status']?.toString();
-    } else {
-      _subStatus = null;
-    }
-    if (data.containsKey('root_cause')) {
-      _selectedRootCause = data['root_cause']?.toString();
-    }
+    final rawSeverity = CanonicalSchema.readSeverity(data);
+    _subStatus = rawSeverity.isNotEmpty
+        ? CanonicalSchema.normalizeSeverityCode(rawSeverity, fallback: rawSeverity)
+        : null;
+
+    final rcId = CanonicalSchema.readRootCauseId(data);
+    final rcName = CanonicalSchema.readRootCause(data);
+    _selectedRootCauseId = rcId.isNotEmpty ? rcId : null;
+    _selectedRootCause = rcName.isNotEmpty ? rcName : null;
+
+    final ncId = CanonicalSchema.readNcCategoryId(data);
+    final ncName = CanonicalSchema.readNcCategory(data);
+    _selectedNcCategoryId = ncId.isNotEmpty ? ncId : null;
+    _selectedNcCategory = ncName.isNotEmpty ? ncName : null;
+
     if (data.containsKey('photos') && data['photos'] is List) {
       _photos.addAll(List<String>.from(data['photos'] as List));
     }
-    if (data['is_corrected'] == true) {
-      _isCorrected = true;
-    }
+    _isCorrected = CanonicalSchema.isClosedDuringAudit(data);
     final existingClosurePhotos = CanonicalSchema.readClosurePhotos(data);
     _closurePhotoPath = (data['closure_photo_local_path'] as String?) ??
         (existingClosurePhotos.isNotEmpty ? existingClosurePhotos.first : null);
@@ -124,6 +138,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
 
     _fetchReferences();
     _fetchRootCauses();
+    _fetchNcCategories();
   }
 
   @override
@@ -141,15 +156,32 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       final snap = await FirebaseFirestore.instance.collection('references').get();
       if (mounted) {
         final list = <String>[];
+        final idMap = <String, String>{};
+        final reverseMap = <String, String>{};
         for (var doc in snap.docs) {
           final name = (doc.data()['name'] as String?)?.trim();
-          if (name != null && name.isNotEmpty && !list.contains(name)) {
-            list.add(name);
+          if (name != null && name.isNotEmpty) {
+            idMap[name] = doc.id;
+            reverseMap[doc.id] = name;
+            CanonicalSchema.registerMasterLabel('reference', doc.id, name);
+            if (!list.contains(name)) {
+              list.add(name);
+            }
           }
         }
         list.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
         setState(() {
-          _references.addAll(list);
+          _references
+            ..clear()
+            ..addAll(list);
+          _referenceIds
+            ..clear()
+            ..addAll(idMap);
+          if (_selectedReferenceId != null && reverseMap.containsKey(_selectedReferenceId)) {
+            _selectedReference = reverseMap[_selectedReferenceId];
+          } else if (_selectedReference != null && idMap.containsKey(_selectedReference)) {
+            _selectedReferenceId = idMap[_selectedReference];
+          }
           _isLoadingReferences = false;
         });
       }
@@ -163,17 +195,133 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
 
   Future<void> _fetchRootCauses() async {
     try {
-      final doc = await FirebaseFirestore.instance.collection('audit_configs').doc('root_causes').get();
+      final doc = await FirebaseFirestore.instance
+          .collection('audit_configs')
+          .doc('root_causes')
+          .get();
       if (doc.exists && mounted) {
         final data = doc.data();
-        if (data != null && data['values'] is List) {
-          setState(() {
-            _rootCauses = List<String>.from(data['values'] as List);
-          });
+        if (data != null) {
+          final parsed = <Map<String, dynamic>>[];
+          final items = data['items'];
+          if (items is List && items.isNotEmpty) {
+            for (final raw in items) {
+              if (raw is Map) {
+                final id = CanonicalSchema.firstNonEmpty([
+                  raw['id'],
+                  raw['root_cause_id'],
+                ], ignorePlaceholder: false);
+                final label = CanonicalSchema.firstNonEmpty([
+                  raw['label'],
+                  raw['name'],
+                ], ignorePlaceholder: false);
+                if (label.isNotEmpty) {
+                  if (id.isNotEmpty) {
+                    CanonicalSchema.registerMasterLabel('root_cause', id, label);
+                  }
+                  parsed.add({
+                    'id': id,
+                    'label': label,
+                    'is_material': raw['is_material'] == true,
+                  });
+                }
+              } else if (raw != null) {
+                final label = raw.toString().trim();
+                if (label.isNotEmpty) {
+                  parsed.add({'id': '', 'label': label, 'is_material': false});
+                }
+              }
+            }
+          } else if (data['values'] is List) {
+            for (final raw in (data['values'] as List)) {
+              final label = (raw ?? '').toString().trim();
+              if (label.isNotEmpty) {
+                parsed.add({'id': '', 'label': label, 'is_material': false});
+              }
+            }
+          }
+          if (parsed.isNotEmpty) {
+            setState(() {
+              _rootCauses = parsed;
+              if (_selectedRootCauseId != null && _selectedRootCauseId!.isNotEmpty) {
+                final match = parsed.cast<Map<String, dynamic>?>().firstWhere(
+                  (c) => c != null && c['id']?.toString() == _selectedRootCauseId,
+                  orElse: () => null,
+                );
+                if (match != null) {
+                  _selectedRootCause = match['label']?.toString();
+                }
+              }
+            });
+          }
         }
       }
     } catch (e) {
       debugPrint('Error fetching root causes: $e');
+    }
+  }
+
+  Future<void> _fetchNcCategories() async {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('audit_configs')
+          .doc('nc_categories')
+          .get();
+      if (doc.exists && mounted) {
+        final data = doc.data();
+        if (data != null) {
+          final parsed = <Map<String, String>>[];
+          final items = data['items'];
+          if (items is List && items.isNotEmpty) {
+            for (final raw in items) {
+              if (raw is Map) {
+                final id = CanonicalSchema.firstNonEmpty([
+                  raw['id'],
+                  raw['nc_category_id'],
+                ], ignorePlaceholder: false);
+                final label = CanonicalSchema.firstNonEmpty([
+                  raw['name'],
+                  raw['label'],
+                ], ignorePlaceholder: false);
+                if (label.isNotEmpty) {
+                  if (id.isNotEmpty) {
+                    CanonicalSchema.registerMasterLabel('nc_category', id, label);
+                  }
+                  parsed.add({'id': id, 'label': label});
+                }
+              } else if (raw != null) {
+                final label = raw.toString().trim();
+                if (label.isNotEmpty) {
+                  parsed.add({'id': '', 'label': label});
+                }
+              }
+            }
+          } else if (data['values'] is List) {
+            for (final raw in (data['values'] as List)) {
+              final label = (raw ?? '').toString().trim();
+              if (label.isNotEmpty) {
+                parsed.add({'id': '', 'label': label});
+              }
+            }
+          }
+          if (parsed.isNotEmpty) {
+            setState(() {
+              _ncCategories = parsed;
+              if (_selectedNcCategoryId != null && _selectedNcCategoryId!.isNotEmpty) {
+                final match = parsed.cast<Map<String, String>?>().firstWhere(
+                  (c) => c != null && c['id'] == _selectedNcCategoryId,
+                  orElse: () => null,
+                );
+                if (match != null) {
+                  _selectedNcCategory = match['label'];
+                }
+              }
+            });
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Error fetching NC categories: $e');
     }
   }
 
@@ -188,7 +336,9 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
         onSelected: (ref) {
           setState(() {
             _selectedReference = ref;
+            _selectedReferenceId = _referenceIds[ref];
           });
+          _autoSyncExistingNc();
         },
       ),
     );
@@ -286,14 +436,55 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
     final existing = AuditManager.instance.getAnswer(_taskId);
     if (existing == null) return;
 
+    final subCatName = _subCategoryController.text.trim();
+    final existingSubCatId = CanonicalSchema.readSubCategoryId(existing);
+    final subCatId = existingSubCatId.isNotEmpty
+        ? existingSubCatId
+        : (widget.initialSubCategoryRef?.id ??
+            'custom_sub_${subCatName.replaceAll(RegExp(r'\s+'), '_').toLowerCase()}');
+    final severityVal = _status == 'Not OK' ? _subStatus : null;
+
     final updated = Map<String, dynamic>.from(existing)
+      ..['task_id'] = _taskId
+      ..['main_category_id'] = widget.mainCategoryRef.id
+      ..['sub_category_id'] = subCatId
+      ..['reference_id'] = _selectedReferenceId ?? ''
+      ..['reference_name'] = _selectedReference ?? 'General'
       ..['observation'] = _observationController.text.trim()
       ..['photos'] = List<String>.from(_photos)
       ..['status'] = _status
-      ..['sub_status'] = _status == 'Not OK' ? _subStatus : null
-      ..['root_cause'] = _selectedRootCause
+      ..['severity'] = severityVal
+      ..['sub_status'] = severityVal
+      ..['closed_during_audit'] = _isCorrected
+      ..['is_closed'] = _isCorrected
       ..['is_corrected'] = _isCorrected
       ..['closure_remark'] = _closureRemarkController.text.trim();
+
+    if (_selectedRootCause != null && _selectedRootCause!.isNotEmpty) {
+      updated['root_cause'] = _selectedRootCause;
+      if (_selectedRootCauseId != null && _selectedRootCauseId!.isNotEmpty) {
+        updated['root_cause_id'] = _selectedRootCauseId;
+      } else {
+        updated.remove('root_cause_id');
+      }
+    } else {
+      updated
+        ..remove('root_cause')
+        ..remove('root_cause_id');
+    }
+
+    if (_selectedNcCategory != null && _selectedNcCategory!.isNotEmpty) {
+      updated['nc_category'] = _selectedNcCategory;
+      if (_selectedNcCategoryId != null && _selectedNcCategoryId!.isNotEmpty) {
+        updated['nc_category_id'] = _selectedNcCategoryId;
+      } else {
+        updated.remove('nc_category_id');
+      }
+    } else {
+      updated
+        ..remove('nc_category')
+        ..remove('nc_category_id');
+    }
 
     if (_closurePhotoPath != null && _closurePhotoPath!.isNotEmpty) {
       if (_closurePhotoPath!.startsWith('http')) {
@@ -311,8 +502,11 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
 
     if (_isCorrected) {
       updated['closure_status'] = 'Closed';
+      updated['closure_workflow_stage'] = 'closed_approved';
     } else {
-      updated.remove('closure_status');
+      updated
+        ..remove('closure_status')
+        ..remove('closure_workflow_stage');
     }
 
     AuditManager.instance.saveAnswer(_taskId, updated);
@@ -409,7 +603,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
 
       if (_isCorrected && (_closurePhotoPath == null || _closurePhotoPath!.isEmpty)) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please attach proof photo for On-Spot Correction'), backgroundColor: Colors.red),
+          const SnackBar(content: Text('Please attach proof photo for Closure During Audit'), backgroundColor: Colors.red),
         );
         return false;
       }
@@ -424,9 +618,14 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
     final subCatName = _subCategoryController.text.trim();
     final subCatId = widget.initialSubCategoryRef?.id ??
         'custom_sub_${subCatName.replaceAll(RegExp(r'\s+'), '_').toLowerCase()}';
+    final resolvedRefId = (_selectedReferenceId != null && _selectedReferenceId!.isNotEmpty)
+        ? _selectedReferenceId!
+        : (_referenceIds[_selectedReference] ?? '');
+    final severityVal = _status == 'Not OK' ? _subStatus : null;
 
     final dataToSave = <String, dynamic>{
       'id': _taskId,
+      'task_id': _taskId,
       'is_custom_nc': true,
       'question': _titleController.text.trim(),
       'title': _titleController.text.trim(),
@@ -437,14 +636,26 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       'sub_category_name': subCatName,
       'sub_category_id': subCatId,
       if (widget.initialSubCategoryRef != null) 'sub_categories_ref': widget.initialSubCategoryRef!.path,
+      'reference_id': resolvedRefId,
+      if (resolvedRefId.isNotEmpty) 'reference_ref': 'references/$resolvedRefId',
       'reference_name': _selectedReference ?? 'General',
       'referenceoftask': _selectedReference ?? 'General',
       'status': _status,
-      'sub_status': _status == 'Not OK' ? _subStatus : null,
+      'severity': severityVal,
+      'sub_status': severityVal,
       'observation': _observationController.text.trim(),
       'remarks': '',
-      'root_cause': _selectedRootCause,
+      if (_selectedRootCause != null && _selectedRootCause!.isNotEmpty)
+        'root_cause': _selectedRootCause,
+      if (_selectedRootCauseId != null && _selectedRootCauseId!.isNotEmpty)
+        'root_cause_id': _selectedRootCauseId,
+      if (_selectedNcCategory != null && _selectedNcCategory!.isNotEmpty)
+        'nc_category': _selectedNcCategory,
+      if (_selectedNcCategoryId != null && _selectedNcCategoryId!.isNotEmpty)
+        'nc_category_id': _selectedNcCategoryId,
       'photos': _photos,
+      'closed_during_audit': _isCorrected,
+      'is_closed': _isCorrected,
       'is_corrected': _isCorrected,
       if (widget.turbineId != null) 'turbine_id': widget.turbineId,
       'timestamp': DateTime.now().toIso8601String(),
@@ -452,6 +663,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
 
     if (_isCorrected) {
       dataToSave['closure_status'] = 'Closed';
+      dataToSave['closure_workflow_stage'] = 'closed_approved';
       dataToSave['closure_remark'] = _closureRemarkController.text.trim();
       if (_closurePhotoPath != null && _closurePhotoPath!.isNotEmpty) {
         if (_closurePhotoPath!.startsWith('http')) {
@@ -781,14 +993,14 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                                           ),
                                           child: const Row(
                                             mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(Icons.check, color: Colors.white, size: 8),
-                                              SizedBox(width: 2),
-                                              Text(
-                                                'Corrected',
-                                                style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
-                                              ),
-                                            ],
+                                              children: [
+                                                Icon(Icons.check, color: Colors.white, size: 8),
+                                                SizedBox(width: 2),
+                                                Text(
+                                                  'Closed',
+                                                  style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                                                ),
+                                              ],
                                           ),
                                         ),
                                       ),
@@ -1092,35 +1304,124 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  // Card 5: Root Cause Dropdown (If available)
+                  // Card 5: NC Category Dropdown (If available and Not OK)
+                  if (_status == 'Not OK' && _ncCategories.isNotEmpty) ...[
+                    _buildElectricCard(
+                      sectionTitle: 'NC Category',
+                      child: Builder(
+                        builder: (context) {
+                          final ncLabels = _ncCategories
+                              .map((c) => c['label'] ?? '')
+                              .where((l) => l.isNotEmpty)
+                              .toList();
+                          if (_selectedNcCategory != null &&
+                              _selectedNcCategory!.isNotEmpty &&
+                              !ncLabels.contains(_selectedNcCategory)) {
+                            ncLabels.add(_selectedNcCategory!);
+                          }
+                          return DropdownButtonFormField<String?>(
+                            initialValue: _selectedNcCategory,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: 'Select NC Category (Optional)',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                              ),
+                              filled: true,
+                              fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            ),
+                            items: [
+                              const DropdownMenuItem<String?>(
+                                value: null,
+                                child: Text('None / Select later'),
+                              ),
+                              ...ncLabels.map((cat) => DropdownMenuItem<String?>(
+                                    value: cat,
+                                    child: Text(cat, style: const TextStyle(fontSize: 13, fontFamily: 'Outfit')),
+                                  )),
+                            ],
+                            onChanged: (val) {
+                              String? matchedId;
+                              if (val != null) {
+                                final found = _ncCategories.cast<Map<String, String>?>().firstWhere(
+                                  (c) => c != null && c['label'] == val,
+                                  orElse: () => null,
+                                );
+                                matchedId = (found?['id']?.isNotEmpty == true) ? found!['id'] : null;
+                              }
+                              setState(() {
+                                _selectedNcCategory = val;
+                                _selectedNcCategoryId = matchedId;
+                              });
+                              _autoSyncExistingNc();
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+
+                  // Card 6: Root Cause Dropdown (If available)
                   if (_rootCauses.isNotEmpty) ...[
                     _buildElectricCard(
                       sectionTitle: 'Root Cause',
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _selectedRootCause,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          labelText: 'Select Root Cause',
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
-                          ),
-                          filled: true,
-                          fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        ),
-                        items: [
-                          const DropdownMenuItem<String>(
-                            value: null,
-                            child: Text('None / Select later'),
-                          ),
-                          ..._rootCauses.map((rc) => DropdownMenuItem<String>(
-                                value: rc,
-                                child: Text(rc, style: const TextStyle(fontSize: 13, fontFamily: 'Outfit')),
-                              )),
-                        ],
-                        onChanged: (val) => setState(() => _selectedRootCause = val),
+                      child: Builder(
+                        builder: (context) {
+                          final rcLabels = _rootCauses
+                              .map((c) => c['label']?.toString() ?? '')
+                              .where((l) => l.isNotEmpty)
+                              .toList();
+                          if (_selectedRootCause != null &&
+                              _selectedRootCause!.isNotEmpty &&
+                              !rcLabels.contains(_selectedRootCause)) {
+                            rcLabels.add(_selectedRootCause!);
+                          }
+                          return DropdownButtonFormField<String?>(
+                            initialValue: _selectedRootCause,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: 'Select Root Cause',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
+                              ),
+                              filled: true,
+                              fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            ),
+                            items: [
+                              const DropdownMenuItem<String?>(
+                                value: null,
+                                child: Text('None / Select later'),
+                              ),
+                              ...rcLabels.map((rc) => DropdownMenuItem<String?>(
+                                    value: rc,
+                                    child: Text(rc, style: const TextStyle(fontSize: 13, fontFamily: 'Outfit')),
+                                  )),
+                            ],
+                            onChanged: (val) {
+                              String? matchedId;
+                              if (val != null) {
+                                final found = _rootCauses.cast<Map<String, dynamic>?>().firstWhere(
+                                  (c) => c != null && c['label']?.toString() == val,
+                                  orElse: () => null,
+                                );
+                                final idStr = found?['id']?.toString() ?? '';
+                                matchedId = idStr.isNotEmpty ? idStr : null;
+                              }
+                              setState(() {
+                                _selectedRootCause = val;
+                                _selectedRootCauseId = matchedId;
+                              });
+                              _autoSyncExistingNc();
+                            },
+                          );
+                        },
                       ),
                     ),
                     const SizedBox(height: 10),
