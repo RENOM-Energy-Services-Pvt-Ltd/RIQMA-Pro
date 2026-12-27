@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../core/auth/user_session_provider.dart';
 import '../../services/activity_log_service.dart';
+import '../../services/firestore_collection_cache.dart';
 import '../../utils/canonical_schema.dart';
 
 /// Lifecycle buckets for audit plans in `planning_data`.
@@ -219,43 +220,78 @@ class ManagerPlanningService {
         auditorIds.any((id) => id.trim().isNotEmpty) ||
         (auditorName != null && auditorName.trim().isNotEmpty);
 
-    return FirebaseFirestore.instance
-        .collection('planning_data')
-        .snapshots()
+    final parsedById = <String, PlanItem>{};
+    var initialized = false;
+    var lastLookupGen = -1;
+
+    PlanItem? parseIfMatching(String docId, Map<String, dynamic> data) {
+      if (hasStateFilter || targetStateId.isNotEmpty) {
+        final docStateId = CanonicalSchema.readStateId(data);
+        if (targetStateId.isNotEmpty && docStateId.isNotEmpty) {
+          if (docStateId != targetStateId) return null;
+        } else {
+          final docState = CanonicalSchema.readStateName(data).toLowerCase();
+          if (hasStateFilter &&
+              docState.isNotEmpty &&
+              docState != targetState) {
+            return null;
+          }
+        }
+      }
+      final item = PlanItem.fromMap(docId, data);
+      if (hasAuditorFilter &&
+          !item.matchesAuditor(
+            auditorIds: auditorIds,
+            auditorName: auditorName,
+          )) {
+        return null;
+      }
+      return item;
+    }
+
+    return FirestoreCollectionCache.instance
+        .watchPlanningData()
         .map((snapshot) {
-      final items = <PlanItem>[];
-      for (final doc in snapshot.docs) {
-        final data = doc.data();
-        if (hasStateFilter || targetStateId.isNotEmpty) {
-          final docStateId = CanonicalSchema.readStateId(data);
-          if (targetStateId.isNotEmpty && docStateId.isNotEmpty) {
-            if (docStateId != targetStateId) continue;
+      final currentLookupGen = CanonicalSchema.masterLookupsGeneration;
+
+      if (!initialized ||
+          lastLookupGen != currentLookupGen ||
+          snapshot.docChanges.isEmpty) {
+        parsedById.clear();
+        for (final doc in snapshot.docs) {
+          final item = parseIfMatching(doc.id, doc.data());
+          if (item != null) parsedById[doc.id] = item;
+        }
+        initialized = true;
+        lastLookupGen = currentLookupGen;
+      } else {
+        for (final change in snapshot.docChanges) {
+          final docId = change.doc.id;
+          if (change.type == DocumentChangeType.removed) {
+            parsedById.remove(docId);
           } else {
-            final docState = CanonicalSchema.readStateName(data).toLowerCase();
-            if (hasStateFilter &&
-                docState.isNotEmpty &&
-                docState != targetState) {
-              continue;
+            final data = change.doc.data();
+            if (data == null) {
+              parsedById.remove(docId);
+            } else {
+              final item = parseIfMatching(docId, data);
+              if (item != null) {
+                parsedById[docId] = item;
+              } else {
+                parsedById.remove(docId);
+              }
             }
           }
         }
-        final item = PlanItem.fromMap(doc.id, data);
-        if (hasAuditorFilter &&
-            !item.matchesAuditor(
-              auditorIds: auditorIds,
-              auditorName: auditorName,
-            )) {
-          continue;
-        }
-        items.add(item);
       }
 
-      items.sort((a, b) {
-        if (a.plannedDate == null && b.plannedDate == null) return 0;
-        if (a.plannedDate == null) return 1;
-        if (b.plannedDate == null) return -1;
-        return a.plannedDate!.compareTo(b.plannedDate!);
-      });
+      final items = parsedById.values.toList()
+        ..sort((a, b) {
+          if (a.plannedDate == null && b.plannedDate == null) return 0;
+          if (a.plannedDate == null) return 1;
+          if (b.plannedDate == null) return -1;
+          return a.plannedDate!.compareTo(b.plannedDate!);
+        });
       return items;
     });
   }

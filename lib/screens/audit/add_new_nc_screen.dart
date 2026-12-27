@@ -1126,6 +1126,8 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                                                 width: 54,
                                                 height: 54,
                                                 fit: BoxFit.cover,
+                                                cacheWidth: 200,
+                                                filterQuality: FilterQuality.low,
                                                 errorBuilder: (context, error, stackTrace) => Container(
                                                   width: 54,
                                                   height: 54,
@@ -1138,6 +1140,8 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                                                 width: 54,
                                                 height: 54,
                                                 fit: BoxFit.cover,
+                                                cacheWidth: 200,
+                                                filterQuality: FilterQuality.low,
                                                 errorBuilder: (context, error, stackTrace) => Container(
                                                   width: 54,
                                                   height: 54,
@@ -1534,8 +1538,22 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                                       alignment: Alignment.center,
                                       child: (_closurePhotoPath != null && _closurePhotoPath!.isNotEmpty)
                                           ? (kIsWeb || _closurePhotoPath!.startsWith('http')
-                                              ? Image.network(_closurePhotoPath!, fit: BoxFit.cover, width: double.infinity, height: 88)
-                                              : Image.file(File(_closurePhotoPath!), fit: BoxFit.cover, width: double.infinity, height: 88))
+                                              ? Image.network(
+                                                  _closurePhotoPath!,
+                                                  fit: BoxFit.cover,
+                                                  width: double.infinity,
+                                                  height: 88,
+                                                  cacheWidth: 320,
+                                                  filterQuality: FilterQuality.low,
+                                                )
+                                              : Image.file(
+                                                  File(_closurePhotoPath!),
+                                                  fit: BoxFit.cover,
+                                                  width: double.infinity,
+                                                  height: 88,
+                                                  cacheWidth: 320,
+                                                  filterQuality: FilterQuality.low,
+                                                ))
                                           : Column(
                                               mainAxisAlignment: MainAxisAlignment.center,
                                               children: [
@@ -1660,7 +1678,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
 
       // Bottom Bar (Matches AuditTaskScreen clean styling)
       bottomNavigationBar: Container(
-        padding: const EdgeInsets.all(16.0),
         decoration: BoxDecoration(
           color: Theme.of(context).cardColor,
           boxShadow: [
@@ -1672,20 +1689,24 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
           ],
         ),
         child: SafeArea(
-          child: SizedBox(
-            height: 50,
-            child: ElevatedButton.icon(
-              onPressed: _saveCheckpoint,
-              icon: const Icon(Icons.check_circle_outline, size: 20),
-              label: const Text(
-                'Save Checkpoint / NC',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Outfit'),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF00897B),
-                foregroundColor: Colors.white,
-                elevation: 2,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: SizedBox(
+              height: 50,
+              child: ElevatedButton.icon(
+                onPressed: _saveCheckpoint,
+                icon: const Icon(Icons.check_circle_outline, size: 20),
+                label: const Text(
+                  'Save Checkpoint / NC',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Outfit'),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF00897B),
+                  foregroundColor: Colors.white,
+                  elevation: 2,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+                ),
               ),
             ),
           ),

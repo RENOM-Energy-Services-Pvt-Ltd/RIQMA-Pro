@@ -111,7 +111,12 @@ class AuditDetailsScreen extends StatelessWidget {
                 ),
                 Expanded(
                   child: ListView.builder(
-                    padding: const EdgeInsets.all(16.0),
+                    padding: EdgeInsets.fromLTRB(
+                      16.0,
+                      16.0,
+                      16.0,
+                      16.0 + MediaQuery.paddingOf(context).bottom,
+                    ),
                     itemCount: ncTasks.length,
                     itemBuilder: (context, index) {
                       final taskData = ncTasks[index].value as Map<String, dynamic>;
@@ -256,6 +261,8 @@ class AuditDetailsScreen extends StatelessWidget {
                               Image.network(
                                 photoUrl,
                                 fit: BoxFit.cover,
+                                cacheWidth: 240,
+                                filterQuality: FilterQuality.low,
                                 loadingBuilder: (context, child, loadingProgress) {
                                   if (loadingProgress == null) return child;
                                   return Center(
@@ -403,6 +410,8 @@ class AuditDetailsScreen extends StatelessWidget {
                       child: Image.network(
                         CanonicalSchema.readClosurePhotos(taskData).first,
                         fit: BoxFit.cover,
+                        cacheWidth: 280,
+                        filterQuality: FilterQuality.low,
                       ),
                     ),
                   ),
@@ -527,19 +536,24 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
       ),
       bottomNavigationBar: widget.photos.length > 1
           ? Container(
-              padding: const EdgeInsets.all(16),
               color: Colors.black,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(
-                  widget.photos.length,
-                  (index) => Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: _currentIndex == index ? Colors.white : Colors.grey,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(
+                      widget.photos.length,
+                      (index) => Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 4),
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _currentIndex == index ? Colors.white : Colors.grey,
+                        ),
+                      ),
                     ),
                   ),
                 ),

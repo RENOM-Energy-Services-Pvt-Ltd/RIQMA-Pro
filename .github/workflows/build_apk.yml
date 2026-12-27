@@ -60,11 +60,11 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - Fixed OMS category navigation stalls by reusing scoped live NC feeds
-            - Added loading/error feedback and smoother OMS drill-down transitions
-            - Kept Auditor and Manager tab state alive while loading tabs on demand
-            - Reduced login and startup waits; kept optional sync and logging off the critical path
-            - Refined the wind-farm splash with natural turbine rise and varied rotor speeds
+            - Replaced default workspace and OMS loading spinners with custom animated Renom wind-turbine loader
+            - Fixed OMS blank screen when switching back from QMS Tools by preserving live feed state across tabs and using broadcast replayable streams
+            - Removed the extra AppBar icon and modernized the Auditor Dashboard with a completion ring hero, site filters, and smoother activity feed
+            - Fixed bottom system navigation bar overlaps across all shells, floating action buttons, task bars, scrollable screens, and modal sheets (Android 15/16 edge-to-edge)
+            - App-wide performance and memory optimizations: shared Firestore stream cache, incremental change parsing, lazy list virtualization, debounced search, lighter glass nav bar, and bounded thumbnail decoding
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

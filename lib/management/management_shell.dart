@@ -44,6 +44,7 @@ class _ManagementShellState extends State<ManagementShell> {
 
   StreamSubscription<List<AuditSubmissionItem>>? _auditSub;
   StreamSubscription<List<PlanItem>>? _planSub;
+  Timer? _recomputeTimer;
 
   List<AuditSubmissionItem> _audits = <AuditSubmissionItem>[];
   List<PlanItem> _plans = <PlanItem>[];
@@ -62,6 +63,16 @@ class _ManagementShellState extends State<ManagementShell> {
         period: AnalyticsPeriod.ytd,
       ),
     );
+  }
+
+  void _scheduleRecompute() {
+    _recomputeTimer?.cancel();
+    _recomputeTimer = Timer(const Duration(milliseconds: 40), () {
+      if (!mounted) return;
+      setState(() {
+        _recomputeReport();
+      });
+    });
   }
 
   void _selectTab(int index) {
@@ -98,11 +109,9 @@ class _ManagementShellState extends State<ManagementShell> {
         .listen(
       (items) {
         if (!mounted) return;
-        setState(() {
-          _audits = items;
-          _auditsLoading = false;
-          _recomputeReport();
-        });
+        _audits = items;
+        _auditsLoading = false;
+        _scheduleRecompute();
       },
       onError: (Object err) {
         debugPrint('ManagementShell: audit stream error: $err');
@@ -115,11 +124,9 @@ class _ManagementShellState extends State<ManagementShell> {
         .listen(
       (items) {
         if (!mounted) return;
-        setState(() {
-          _plans = items;
-          _plansLoading = false;
-          _recomputeReport();
-        });
+        _plans = items;
+        _plansLoading = false;
+        _scheduleRecompute();
       },
       onError: (Object err) {
         debugPrint('ManagementShell: planning stream error: $err');
@@ -146,6 +153,7 @@ class _ManagementShellState extends State<ManagementShell> {
 
   @override
   void dispose() {
+    _recomputeTimer?.cancel();
     unawaited(_auditSub?.cancel());
     unawaited(_planSub?.cancel());
     super.dispose();
@@ -330,11 +338,10 @@ class _ManagementShellState extends State<ManagementShell> {
                 : const SizedBox.shrink(),
           ],
         ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            child: FlipkartBottomNavBar(
+        bottomNavigationBar: FloatingNavDock(
+          horizontalPadding: 12,
+          canvasColor: AppDesignTokens.canvas(context),
+          child: FlipkartBottomNavBar(
               showHomeIndicator: false,
               currentIndex: _selectedIndex,
               onTap: _selectTab,
@@ -367,7 +374,6 @@ class _ManagementShellState extends State<ManagementShell> {
               ],
             ),
           ),
-        ),
       ),
     );
   }

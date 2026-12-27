@@ -784,7 +784,12 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
 
   Widget _buildLoadingShimmer() {
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
       itemCount: 6,
       itemBuilder: (context, index) {
         return Container(
@@ -965,7 +970,12 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
         // Results list
         Expanded(
           child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              4,
+              16,
+              16 + MediaQuery.paddingOf(context).bottom,
+            ),
             itemCount: _filteredTasks.length,
             itemBuilder: (context, index) {
               final task = _filteredTasks[index];

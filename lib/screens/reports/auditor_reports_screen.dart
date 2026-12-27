@@ -1,6 +1,8 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../../widgets/renom_loading_indicator.dart';
+
 class AuditorReportsScreen extends StatefulWidget {
   final bool isManager;
   const AuditorReportsScreen({super.key, this.isManager = false});
@@ -20,11 +22,16 @@ class _AuditorReportsScreenState extends State<AuditorReportsScreen> {
       return const Center(child: Text('Please log in to view reports.'));
     }
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FA),
-      body: Center(
+    return ColoredBox(
+      color: const Color(0xFFF5F7FA),
+      child: Center(
         child: Padding(
-          padding: const EdgeInsets.all(32.0),
+          padding: EdgeInsets.fromLTRB(
+            32.0,
+            32.0,
+            32.0,
+            32.0 + MediaQuery.paddingOf(context).bottom,
+          ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -77,14 +84,7 @@ class _AuditorReportsScreenState extends State<AuditorReportsScreen> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF00E5FF)),
-                      ),
-                    ),
+                    const RenomLoadingIndicator(size: 18),
                     const SizedBox(width: 12),
                     Text(
                       'UNDER WORK',

@@ -34,6 +34,10 @@ Future<void> main() async {
   // 1. This MUST be the first line
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Keep decoded image cache bounded for smooth scrolling on mid-range devices.
+  PaintingBinding.instance.imageCache.maximumSize = 150;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 60 << 20;
+
   // Set system UI overlay style so status bar icons are dark on light backgrounds and nav bar is native
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(

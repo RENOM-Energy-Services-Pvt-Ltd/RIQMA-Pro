@@ -6,10 +6,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import 'core/auth/user_session_provider.dart';
-import 'oms/models/oms_user_profile.dart';
-import 'oms/screens/oms_review_queue_screen.dart';
-import 'oms/services/oms_nc_repository.dart';
 import 'screens/activity_log_screen.dart';
+import 'screens/add_planning_screen.dart';
+import 'screens/audit/unplanned_audit_screen.dart';
 import 'screens/reports/auditor_reports_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/activity_log_service.dart';
@@ -38,7 +37,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _assignedState;
   String? _userName;
   String? _userRole;
-  OmsUserProfile? _omsProfile;
   bool _isLoading = true;
 
   @override
@@ -48,17 +46,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // This prevents cross-contamination between audits
     AuditManager.instance.clearSession();
     _loadUserName();
-    _loadOmsProfile();
     _checkForStartupUpdate();
-  }
-
-  Future<void> _loadOmsProfile() async {
-    try {
-      final profile = await OmsUserProfile.resolveCurrentUser();
-      if (mounted) {
-        setState(() => _omsProfile = profile);
-      }
-    } catch (_) {}
   }
 
   Future<void> _checkForStartupUpdate() async {
@@ -299,56 +287,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
         actions: [
-          if (_omsProfile != null)
-            StreamBuilder<int>(
-              stream: OmsNcRepository.instance.watchPendingActionCount(_omsProfile!),
-              builder: (context, countSnap) {
-                final pendingCount = countSnap.data ?? 0;
-                return IconButton(
-                  tooltip: _omsProfile!.isManager
-                      ? 'Manager NC Approvals'
-                      : 'Auditor NC Verification',
-                  icon: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      const Icon(Icons.fact_check_outlined),
-                      if (pendingCount > 0)
-                        Positioned(
-                          right: -6,
-                          top: -6,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4.5,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFD32F2F),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              pendingCount > 99 ? '99+' : '$pendingCount',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            OmsReviewQueueScreen(userProfile: _omsProfile!),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
           IconButton(
             icon: const Icon(Icons.notifications_outlined),
             onPressed: () {
@@ -374,41 +312,81 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
       body: _buildBody(),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
-          child: FlipkartBottomNavBar(
-            showHomeIndicator: false,
-            currentIndex: _selectedIndex,
-            onTap: _onItemTapped,
-            items: const [
-              FlipkartNavItem(
-                icon: Icons.dashboard_outlined,
-                activeIcon: Icons.dashboard_rounded,
-                label: 'Dashboard',
-              ),
-              FlipkartNavItem(
-                icon: Icons.verified_user_outlined,
-                activeIcon: Icons.verified_user_rounded,
-                label: 'Audit',
-              ),
-              FlipkartNavItem(
-                icon: Icons.bar_chart_outlined,
-                activeIcon: Icons.bar_chart_rounded,
-                label: 'Statistics',
-              ),
-              FlipkartNavItem(
-                icon: Icons.calendar_month_outlined,
-                activeIcon: Icons.calendar_month_rounded,
-                label: 'Planning',
-              ),
-            ],
-          ),
+      floatingActionButton: _buildFloatingActionButton(),
+      bottomNavigationBar: FloatingNavDock(
+        canvasColor: Theme.of(context).scaffoldBackgroundColor,
+        child: FlipkartBottomNavBar(
+          showHomeIndicator: false,
+          currentIndex: _selectedIndex,
+          onTap: _onItemTapped,
+          items: const [
+            FlipkartNavItem(
+              icon: Icons.dashboard_outlined,
+              activeIcon: Icons.dashboard_rounded,
+              label: 'Dashboard',
+            ),
+            FlipkartNavItem(
+              icon: Icons.verified_user_outlined,
+              activeIcon: Icons.verified_user_rounded,
+              label: 'Audit',
+            ),
+            FlipkartNavItem(
+              icon: Icons.bar_chart_outlined,
+              activeIcon: Icons.bar_chart_rounded,
+              label: 'Statistics',
+            ),
+            FlipkartNavItem(
+              icon: Icons.calendar_month_outlined,
+              activeIcon: Icons.calendar_month_rounded,
+              label: 'Planning',
+            ),
+          ],
         ),
       ),
       ),
     );
+  }
+
+  Widget? _buildFloatingActionButton() {
+    if (_isLoading) return null;
+    if (_selectedIndex == 1) {
+      return FloatingActionButton.extended(
+        heroTag: 'auditor_unplanned_audit_fab',
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => UnplannedAuditScreen(
+                assignedState: _assignedState,
+              ),
+            ),
+          );
+        },
+        label: const Text('Unplanned Audit'),
+        icon: const Icon(Icons.add_task),
+        backgroundColor: const Color(0xFF00897B),
+        foregroundColor: Colors.white,
+      );
+    }
+    if (_selectedIndex == 3) {
+      return FloatingActionButton(
+        heroTag: 'auditor_add_planning_fab',
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => AddPlanningScreen(
+                assignedState: _assignedState,
+              ),
+            ),
+          );
+        },
+        backgroundColor: const Color(0xFF00897B),
+        foregroundColor: Colors.white,
+        child: const Icon(Icons.add),
+      );
+    }
+    return null;
   }
 
   Widget _buildBody() {

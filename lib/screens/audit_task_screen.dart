@@ -840,7 +840,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
         ],
       ),
       bottomNavigationBar: Container(
-        padding: const EdgeInsets.all(20.0),
         decoration: BoxDecoration(
           color: Theme.of(context).cardColor,
           boxShadow: [
@@ -853,7 +852,11 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
             ),
           ],
         ),
-        child: Row(
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 14.0),
+            child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             if (_currentPage > 0)
@@ -920,6 +923,8 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
               ),
             ),
           ],
+            ),
+          ),
         ),
       ),
     ),
@@ -1348,6 +1353,8 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                                         width: 54,
                                         height: 54,
                                         fit: BoxFit.cover,
+                                        cacheWidth: 200,
+                                        filterQuality: FilterQuality.low,
                                         errorBuilder: (context, error, stackTrace) => Container(
                                           width: 54,
                                           height: 54,
@@ -1360,6 +1367,8 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                                         width: 54,
                                         height: 54,
                                         fit: BoxFit.cover,
+                                        cacheWidth: 200,
+                                        filterQuality: FilterQuality.low,
                                         errorBuilder: (context, error, stackTrace) => Container(
                                           width: 54,
                                           height: 54,
@@ -2192,8 +2201,22 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
                     alignment: Alignment.center,
                     child: hasPhoto
                         ? (kIsWeb || _closurePhotoPath!.startsWith('http')
-                            ? Image.network(_closurePhotoPath!, fit: BoxFit.cover, width: double.infinity, height: 88)
-                            : Image.file(File(_closurePhotoPath!), fit: BoxFit.cover, width: double.infinity, height: 88))
+                            ? Image.network(
+                                _closurePhotoPath!,
+                                fit: BoxFit.cover,
+                                width: double.infinity,
+                                height: 88,
+                                cacheWidth: 320,
+                                filterQuality: FilterQuality.low,
+                              )
+                            : Image.file(
+                                File(_closurePhotoPath!),
+                                fit: BoxFit.cover,
+                                width: double.infinity,
+                                height: 88,
+                                cacheWidth: 320,
+                                filterQuality: FilterQuality.low,
+                              ))
                         : Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [

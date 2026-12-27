@@ -975,7 +975,7 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
                   ),
                 ),
 
-                const SizedBox(height: 32),
+                SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),
               ],
             ),
           ),

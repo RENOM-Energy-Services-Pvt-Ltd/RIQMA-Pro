@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../widgets/renom_loading_indicator.dart';
+
 /// Placeholder tab for upcoming QMS Tools (mirrors AuditorReportsScreen blank screen).
 class OmsQmsToolsTab extends StatelessWidget {
   const OmsQmsToolsTab({super.key});
@@ -8,12 +10,16 @@ class OmsQmsToolsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return Scaffold(
-      backgroundColor:
-          isDark ? const Color(0xFF121212) : const Color(0xFFF5F7FA),
-      body: Center(
+    return ColoredBox(
+      color: isDark ? const Color(0xFF121212) : const Color(0xFFF5F7FA),
+      child: Center(
         child: Padding(
-          padding: const EdgeInsets.all(32.0),
+          padding: EdgeInsets.fromLTRB(
+            32.0,
+            32.0,
+            32.0,
+            32.0 + MediaQuery.paddingOf(context).bottom,
+          ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -79,16 +85,7 @@ class OmsQmsToolsTab extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          Color(0xFF00897B),
-                        ),
-                      ),
-                    ),
+                    const RenomLoadingIndicator(size: 18),
                     const SizedBox(width: 12),
                     Text(
                       'UNDER WORK',

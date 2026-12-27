@@ -129,7 +129,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: isManagement
           ? _buildManagementSettings(context, themeProvider, session)
           : ListView(
-        children: [
+              padding: EdgeInsets.only(
+                bottom: 24 + MediaQuery.paddingOf(context).bottom,
+              ),
+              children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text('Appearance', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
@@ -231,7 +234,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Container(
       color: AppDesignTokens.canvas(context),
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          24 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           Container(
             padding: const EdgeInsets.all(16),

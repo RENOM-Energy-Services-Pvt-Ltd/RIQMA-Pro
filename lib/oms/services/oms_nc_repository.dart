@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../management/services/manager_mis_sync_service.dart';
 import '../../services/activity_log_service.dart';
 import '../../services/audit_nc_id_service.dart';
+import '../../services/firestore_collection_cache.dart';
 import '../../services/storage_cleanup_service.dart';
 import '../../utils/audit_storage_path_helper.dart';
 import '../../utils/canonical_schema.dart';
@@ -111,23 +112,37 @@ class OmsConfigOption {
 
 /// Repository powering OMS NC closure, 4-stage review, scoring, and dual MIS sync.
 class OmsNcRepository {
-  OmsNcRepository._([FirebaseFirestore? firestore, bool enableActivityLog = true])
-      : _firestore = firestore ?? FirebaseFirestore.instance,
-        _enableActivityLog = enableActivityLog;
+  OmsNcRepository._([
+    FirebaseFirestore? firestore,
+    bool enableActivityLog = true,
+    bool useSharedCache = true,
+  ])  : _firestore = firestore ?? FirebaseFirestore.instance,
+        _enableActivityLog = enableActivityLog,
+        _useSharedCache = useSharedCache;
   static final OmsNcRepository instance = OmsNcRepository._();
 
   /// Creates an isolated repository backed by [firestore] (for unit tests).
   @visibleForTesting
   factory OmsNcRepository.withFirestore(FirebaseFirestore firestore) =>
-      OmsNcRepository._(firestore, false);
+      OmsNcRepository._(firestore, false, false);
 
   final FirebaseFirestore _firestore;
   final bool _enableActivityLog;
+  final bool _useSharedCache;
   Map<String, bool>? _cachedWorkmanPenaltyMap;
   final Map<String, String> _rootCauseLabelToId = <String, String>{};
   final Map<String, String> _materialStatusLabelToId = <String, String>{};
   final Map<String, Stream<OmsNcFeedSnapshot>> _ncFeedStreams = {};
   final Map<String, OmsNcFeedSnapshot> _latestNcFeeds = {};
+
+  /// Clears cached NC feed streams and snapshots (should be called on logout).
+  void clearCache() {
+    _ncFeedStreams.clear();
+    _latestNcFeeds.clear();
+    _cachedWorkmanPenaltyMap = null;
+    _rootCauseLabelToId.clear();
+    _materialStatusLabelToId.clear();
+  }
 
   Future<Map<String, bool>> _getWorkmanPenaltyMap() async {
     if (_cachedWorkmanPenaltyMap != null &&
@@ -162,46 +177,112 @@ class OmsNcRepository {
         .map((site) => site.trim().toLowerCase())
         .toList()
       ..sort();
+    final siteIds = profile.assignedSiteIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toList()
+      ..sort();
     final streamKey = [
       profile.uid,
       profile.role.name,
       profile.assignedState.trim().toLowerCase(),
+      profile.assignedStateId.trim(),
       sites.join(','),
+      siteIds.join(','),
     ].join('|');
     final cachedStream = _ncFeedStreams[streamKey];
     if (cachedStream != null) return _replayLatestFeed(streamKey, cachedStream);
 
-    final sharedStream = _firestore.collection('audit_submissions').snapshots().asyncMap((snap) async {
-      await CanonicalSchema.preloadMasterLookups(firestore: _firestore);
+    final sourceStream = _useSharedCache
+        ? FirestoreCollectionCache.instance.watchAuditSubmissions()
+        : _firestore.collection('audit_submissions').snapshots();
+
+    final approvedDocsById = <String, Map<String, dynamic>>{};
+    final ncItemsByAuditId = <String, List<OmsNcItem>>{};
+    var initialized = false;
+    var lastLookupGen = -1;
+
+    void parseSingleDoc(String docId, Map<String, dynamic> data) {
+      if (!_isApprovedAudit(data) || !_matchesUserScope(data, profile)) {
+        approvedDocsById.remove(docId);
+        ncItemsByAuditId.remove(docId);
+        return;
+      }
+
+      approvedDocsById[docId] = <String, dynamic>{'id': docId, ...data};
+
+      final auditData = data['audit_data'];
+      if (auditData is! Map) {
+        ncItemsByAuditId.remove(docId);
+        return;
+      }
+
+      final parsedItems = <OmsNcItem>[];
+      for (final entry in auditData.entries) {
+        final rawTask = entry.value;
+        if (rawTask is! Map) continue;
+        final taskMap = rawTask is Map<String, dynamic>
+            ? rawTask
+            : Map<String, dynamic>.from(rawTask);
+        final status = taskMap['status']?.toString().trim().toLowerCase() ?? '';
+        if (status != 'not ok') continue;
+
+        parsedItems.add(
+          OmsNcItem.fromTaskMap(
+            auditId: docId,
+            taskKey: entry.key.toString(),
+            auditDoc: data,
+            taskMap: taskMap,
+          ),
+        );
+      }
+
+      if (parsedItems.isEmpty) {
+        ncItemsByAuditId.remove(docId);
+      } else {
+        ncItemsByAuditId[docId] = parsedItems;
+      }
+    }
+
+    final sharedStream = sourceStream.asyncMap((snap) async {
+      if (CanonicalSchema.masterLookupsGeneration == 0) {
+        await CanonicalSchema.preloadMasterLookups(firestore: _firestore);
+      }
       final workmanMap = await _getWorkmanPenaltyMap();
-      final approvedDocs = <Map<String, dynamic>>[];
-      final items = <OmsNcItem>[];
+      final currentLookupGen = CanonicalSchema.masterLookupsGeneration;
 
-      for (final doc in snap.docs) {
-        final data = doc.data();
-        if (!_isApprovedAudit(data)) continue;
-        if (!_matchesUserScope(data, profile)) continue;
-
-        approvedDocs.add(<String, dynamic>{'id': doc.id, ...data});
-
-        final auditData = data['audit_data'];
-        if (auditData is! Map) continue;
-
-        for (final entry in auditData.entries) {
-          if (entry.value is! Map) continue;
-          final taskMap = Map<String, dynamic>.from(entry.value as Map);
-          final status = taskMap['status']?.toString().trim().toLowerCase() ?? '';
-          if (status != 'not ok') continue;
-
-          items.add(
-            OmsNcItem.fromTaskMap(
-              auditId: doc.id,
-              taskKey: entry.key.toString(),
-              auditDoc: data,
-              taskMap: taskMap,
-            ),
-          );
+      if (!initialized ||
+          lastLookupGen != currentLookupGen ||
+          snap.docChanges.isEmpty) {
+        approvedDocsById.clear();
+        ncItemsByAuditId.clear();
+        for (final doc in snap.docs) {
+          parseSingleDoc(doc.id, doc.data());
         }
+        initialized = true;
+        lastLookupGen = currentLookupGen;
+      } else {
+        for (final change in snap.docChanges) {
+          final docId = change.doc.id;
+          if (change.type == DocumentChangeType.removed) {
+            approvedDocsById.remove(docId);
+            ncItemsByAuditId.remove(docId);
+          } else {
+            final data = change.doc.data();
+            if (data == null) {
+              approvedDocsById.remove(docId);
+              ncItemsByAuditId.remove(docId);
+            } else {
+              parseSingleDoc(docId, data);
+            }
+          }
+        }
+      }
+
+      final approvedDocs = approvedDocsById.values.toList(growable: false);
+      final items = <OmsNcItem>[];
+      for (final list in ncItemsByAuditId.values) {
+        items.addAll(list);
       }
 
       items.sort((a, b) {
@@ -219,12 +300,11 @@ class OmsNcRepository {
         return dB.compareTo(dA);
       });
 
-      return OmsNcFeedSnapshot(
+      final feed = OmsNcFeedSnapshot(
         items: items,
         approvedAuditDocs: approvedDocs,
         workmanPenaltyMap: workmanMap,
       );
-    }).map((feed) {
       _latestNcFeeds[streamKey] = feed;
       return feed;
     }).asBroadcastStream();
@@ -235,10 +315,22 @@ class OmsNcRepository {
   Stream<OmsNcFeedSnapshot> _replayLatestFeed(
     String streamKey,
     Stream<OmsNcFeedSnapshot> sharedStream,
-  ) async* {
-    final latest = _latestNcFeeds[streamKey];
-    if (latest != null) yield latest;
-    yield* sharedStream;
+  ) {
+    return Stream<OmsNcFeedSnapshot>.multi(
+      (controller) {
+        final latest = _latestNcFeeds[streamKey];
+        if (latest != null) {
+          controller.add(latest);
+        }
+        final sub = sharedStream.listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+        controller.onCancel = sub.cancel;
+      },
+      isBroadcast: true,
+    );
   }
 
   /// Watches pending review count for Auditor or Manager AppBar badge.

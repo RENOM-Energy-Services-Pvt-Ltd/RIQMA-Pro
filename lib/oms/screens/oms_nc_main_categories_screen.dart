@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/audit_nc_id_service.dart';
+import '../../widgets/renom_loading_indicator.dart';
 import '../models/oms_nc_item.dart';
 import '../models/oms_user_profile.dart';
 import '../services/oms_nc_repository.dart';
@@ -10,7 +11,7 @@ import '../widgets/oms_page_route.dart';
 import 'oms_nc_sub_categories_screen.dart';
 
 /// Main Category 2-column grid for a turbine's NCs (mirrors Auditor UI).
-class OmsNcMainCategoriesScreen extends StatelessWidget {
+class OmsNcMainCategoriesScreen extends StatefulWidget {
   final OmsUserProfile userProfile;
   final String site;
   final String turbine;
@@ -26,10 +27,43 @@ class OmsNcMainCategoriesScreen extends StatelessWidget {
     super.key,
   });
 
+  @override
+  State<OmsNcMainCategoriesScreen> createState() =>
+      _OmsNcMainCategoriesScreenState();
+}
+
+class _OmsNcMainCategoriesScreenState extends State<OmsNcMainCategoriesScreen> {
+  late Stream<OmsNcFeedSnapshot> _feedStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _feedStream = OmsNcRepository.instance.watchNcFeed(widget.userProfile);
+  }
+
+  @override
+  void didUpdateWidget(covariant OmsNcMainCategoriesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldP = oldWidget.userProfile;
+    final newP = widget.userProfile;
+    if (oldP.uid != newP.uid ||
+        oldP.role != newP.role ||
+        oldP.assignedState != newP.assignedState ||
+        oldP.assignedStateId != newP.assignedStateId ||
+        oldP.assignedSites.join(',') != newP.assignedSites.join(',') ||
+        oldP.assignedSiteIds.join(',') != newP.assignedSiteIds.join(',')) {
+      _feedStream = OmsNcRepository.instance.watchNcFeed(widget.userProfile);
+    }
+  }
+
   List<OmsNcItem> _scopeItems(List<OmsNcItem> all) {
     return all.where((item) {
-      if (item.site != site || item.turbine != turbine) return false;
-      if (itemPredicate != null && !itemPredicate!(item)) return false;
+      if (item.site != widget.site || item.turbine != widget.turbine) {
+        return false;
+      }
+      if (widget.itemPredicate != null && !widget.itemPredicate!(item)) {
+        return false;
+      }
       return true;
     }).toList()
       ..sort(
@@ -71,7 +105,7 @@ class OmsNcMainCategoriesScreen extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  turbine,
+                  widget.turbine,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 15,
@@ -81,7 +115,7 @@ class OmsNcMainCategoriesScreen extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  site,
+                  widget.site,
                   style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 11,
@@ -95,7 +129,7 @@ class OmsNcMainCategoriesScreen extends StatelessWidget {
         ),
       ),
       body: StreamBuilder<OmsNcFeedSnapshot>(
-        stream: OmsNcRepository.instance.watchNcFeed(userProfile),
+        stream: _feedStream,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return const Center(
@@ -104,15 +138,15 @@ class OmsNcMainCategoriesScreen extends StatelessWidget {
               ),
             );
           }
-          if (!snapshot.hasData && initialItems.isEmpty) {
+          if (!snapshot.hasData && widget.initialItems.isEmpty) {
             return const Center(
-              child: CircularProgressIndicator(color: Color(0xFF00897B)),
+              child: RenomLoadingIndicator(size: 42),
             );
           }
 
           final scoped = snapshot.hasData
               ? _scopeItems(snapshot.data!.items)
-              : initialItems;
+              : widget.initialItems;
 
           if (scoped.isEmpty) {
             return Center(
@@ -151,7 +185,12 @@ class OmsNcMainCategoriesScreen extends StatelessWidget {
             ..sort((a, b) => a.key.compareTo(b.key));
 
           return GridView.builder(
-            padding: const EdgeInsets.all(16.0),
+            padding: EdgeInsets.fromLTRB(
+              16.0,
+              16.0,
+              16.0,
+              16.0 + MediaQuery.paddingOf(context).bottom,
+            ),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
               crossAxisSpacing: 16,
@@ -162,13 +201,11 @@ class OmsNcMainCategoriesScreen extends StatelessWidget {
             itemBuilder: (context, index) {
               final catName = entries[index].key;
               final list = entries[index].value;
-              final closedCount =
-                  list.where((i) => i.stage.isClosed).length;
+              final closedCount = list.where((i) => i.stage.isClosed).length;
               final cfCount = list.where((i) => i.severity == 'CF').length;
               final mcfCount = list.where((i) => i.severity == 'MCF').length;
               final aobsCount = list.where((i) => i.severity == 'Aobs').length;
-              final hasOpen =
-                  list.any((i) => i.stage.canEngineerAct);
+              final hasOpen = list.any((i) => i.stage.canEngineerAct);
 
               return OmsCategoryCard(
                 title: catName,
@@ -182,12 +219,12 @@ class OmsNcMainCategoriesScreen extends StatelessWidget {
                   Navigator.of(context).push(
                     OmsPageRoute<void>(
                       builder: (_) => OmsNcSubCategoriesScreen(
-                        userProfile: userProfile,
-                        site: site,
-                        turbine: turbine,
+                        userProfile: widget.userProfile,
+                        site: widget.site,
+                        turbine: widget.turbine,
                         mainCategory: catName,
                         initialItems: list,
-                        itemPredicate: itemPredicate,
+                        itemPredicate: widget.itemPredicate,
                       ),
                     ),
                   );

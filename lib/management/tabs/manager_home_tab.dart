@@ -75,7 +75,12 @@ class ManagerHomeTab extends StatelessWidget {
     return Container(
       color: AppDesignTokens.canvas(context),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 108),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          MediaQuery.paddingOf(context).bottom + 20,
+        ),
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,

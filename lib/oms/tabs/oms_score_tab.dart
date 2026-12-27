@@ -57,148 +57,163 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
     final sites = _cachedSites;
     final summary = _cachedSummary;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header + Period Filter
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Quality Score',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Header + Period Filter
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Quality Score',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                        ),
+                      ),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Current FY'),
+                      selected: _currentFyOnly,
+                      onSelected: (_) => setState(() => _currentFyOnly = true),
+                      selectedColor:
+                          const Color(0xFF00897B).withValues(alpha: 0.16),
+                      labelStyle: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: _currentFyOnly
+                            ? const Color(0xFF00897B)
+                            : Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    ChoiceChip(
+                      label: const Text('All Time'),
+                      selected: !_currentFyOnly,
+                      onSelected: (_) => setState(() => _currentFyOnly = false),
+                      selectedColor:
+                          const Color(0xFF00897B).withValues(alpha: 0.16),
+                      labelStyle: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: !_currentFyOnly
+                            ? const Color(0xFF00897B)
+                            : Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ],
+                ),
+                if (sites.length > 2) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: _buildSiteSelector(sites),
                   ),
-                ),
-              ),
-              ChoiceChip(
-                label: const Text('Current FY'),
-                selected: _currentFyOnly,
-                onSelected: (_) => setState(() => _currentFyOnly = true),
-                selectedColor: const Color(0xFF00897B).withValues(alpha: 0.16),
-                labelStyle: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: _currentFyOnly
-                      ? const Color(0xFF00897B)
-                      : Theme.of(context).colorScheme.onSurface,
-                ),
-              ),
-              const SizedBox(width: 6),
-              ChoiceChip(
-                label: const Text('All Time'),
-                selected: !_currentFyOnly,
-                onSelected: (_) => setState(() => _currentFyOnly = false),
-                selectedColor: const Color(0xFF00897B).withValues(alpha: 0.16),
-                labelStyle: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: !_currentFyOnly
-                      ? const Color(0xFF00897B)
-                      : Theme.of(context).colorScheme.onSurface,
-                ),
-              ),
-            ],
-          ),
-          if (sites.length > 2) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: _buildSiteSelector(sites),
-            ),
-          ],
-          const SizedBox(height: 14),
+                ],
+                const SizedBox(height: 14),
 
-          // Hero Quality Score Card
-          _buildHeroScoreCard(context, summary),
-          const SizedBox(height: 14),
+                // Hero Quality Score Card
+                _buildHeroScoreCard(context, summary),
+                const SizedBox(height: 14),
 
-          // Closure Velocity Row
-          Row(
-            children: [
-          Expanded(
-            child: _buildVelocityCard(
-              context: context,
-              title: 'On-Time (<=15d)',
-              value: '${summary.onTimeClosurePct.round()}%',
-              color: const Color(0xFF10B981),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _buildVelocityCard(
-              context: context,
-              title: 'Avg Days Close',
-              value: '${summary.avgDaysToClose.toStringAsFixed(1)}d',
-              color: const Color(0xFF0284C7),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _buildVelocityCard(
-              context: context,
-              title: 'First-Time Pass',
-              value: '${summary.firstTimeApprovalPct.round()}%',
-              color: const Color(0xFF6366F1),
-            ),
-          ),
-            ],
-          ),
-
-          const SizedBox(height: 22),
-
-          // Engineer / Team Leaderboard (for Site Incharge & Manager)
-          if ((widget.userProfile.isSiteIncharge ||
-                  widget.userProfile.isManager) &&
-              summary.engineerLeaderboard.isNotEmpty) ...[
-            const Text(
-              'Engineer Closure Performance',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.2,
-              ),
-            ),
-            const SizedBox(height: 10),
-            _buildLeaderboardCard(context, summary.engineerLeaderboard),
-            const SizedBox(height: 22),
-          ],
-
-          // Turbine Scorecard
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Turbine Scorecard',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.2,
+                // Closure Velocity Row
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildVelocityCard(
+                        context: context,
+                        title: 'On-Time (<=15d)',
+                        value: '${summary.onTimeClosurePct.round()}%',
+                        color: const Color(0xFF10B981),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _buildVelocityCard(
+                        context: context,
+                        title: 'Avg Days Close',
+                        value: '${summary.avgDaysToClose.toStringAsFixed(1)}d',
+                        color: const Color(0xFF0284C7),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _buildVelocityCard(
+                        context: context,
+                        title: 'First-Time Pass',
+                        value: '${summary.firstTimeApprovalPct.round()}%',
+                        color: const Color(0xFF6366F1),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              Text(
-                '${summary.turbineScores.length} Turbines',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+
+                const SizedBox(height: 22),
+
+                // Engineer / Team Leaderboard (for Site Incharge & Manager)
+                if ((widget.userProfile.isSiteIncharge ||
+                        widget.userProfile.isManager) &&
+                    summary.engineerLeaderboard.isNotEmpty) ...[
+                  const Text(
+                    'Engineer Closure Performance',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _buildLeaderboardCard(context, summary.engineerLeaderboard),
+                  const SizedBox(height: 22),
+                ],
+
+                // Turbine Scorecard Header
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Turbine Scorecard',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    Text(
+                      '${summary.turbineScores.length} Turbines',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (summary.turbineScores.isEmpty)
-            _buildEmptyScoreCard(context)
-          else
-            ...summary.turbineScores.map(
-              (entry) => _buildTurbineScoreRow(context, entry),
+                const SizedBox(height: 10),
+                if (summary.turbineScores.isEmpty) _buildEmptyScoreCard(context),
+              ],
             ),
-        ],
-      ),
+          ),
+        ),
+        if (summary.turbineScores.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.builder(
+              itemCount: summary.turbineScores.length,
+              itemBuilder: (context, index) =>
+                  _buildTurbineScoreRow(context, summary.turbineScores[index]),
+            ),
+          ),
+        SliverToBoxAdapter(
+          child: SizedBox(height: MediaQuery.paddingOf(context).bottom + 20),
+        ),
+      ],
     );
   }
 

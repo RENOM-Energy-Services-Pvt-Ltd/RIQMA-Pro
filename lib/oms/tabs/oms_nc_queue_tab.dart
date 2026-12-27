@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../services/audit_nc_id_service.dart';
@@ -29,10 +31,22 @@ class OmsNcQueueTab extends StatefulWidget {
 
 class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
+  String _debouncedQuery = '';
   int _selectedSegment = 0;
   String _selectedSeverity = 'All';
   bool _reworkOnly = false;
   NcWorkflowStage? _stageFilter;
+
+  OmsNcFeedSnapshot? _lastFeed;
+  OmsUserRole? _lastRole;
+  int? _lastSegment;
+  String? _lastSeverity;
+  bool? _lastReworkOnly;
+  NcWorkflowStage? _lastStageFilter;
+  String? _lastQuery;
+  List<int> _cachedCounts = const [0, 0, 0];
+  List<List<OmsNcItem>> _cachedGroupedEntries = const [];
 
   @override
   void initState() {
@@ -60,8 +74,20 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
     });
   }
 
+  void _onSearchChanged(String raw) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      final normalized = raw.trim().toLowerCase();
+      if (_debouncedQuery != normalized) {
+        setState(() => _debouncedQuery = normalized);
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -111,19 +137,57 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
       return false;
     }
     if (_reworkOnly && !item.stage.isRework) return false;
-    final query = _searchController.text.trim().toLowerCase();
-    if (query.isNotEmpty) {
+    if (_debouncedQuery.isNotEmpty) {
       final haystack =
           '${item.ncUniqueId} ${item.auditUniqueId} ${item.turbine} ${item.site} ${item.observation} ${item.ncCategory} ${item.subCategory} ${item.mainCategory}'
               .toLowerCase();
-      if (!haystack.contains(query)) return false;
+      if (!haystack.contains(_debouncedQuery)) return false;
     }
     return true;
   }
 
-  List<OmsNcItem> _filterItems(List<OmsNcItem> all) {
-    return all.where(_matchesActiveFilters).toList()
+  void _refreshMemoized() {
+    final feed = widget.feed;
+    final role = widget.userProfile.role;
+    final feedChanged = !identical(_lastFeed, feed) || _lastRole != role;
+    if (feedChanged) {
+      var c0 = 0;
+      var c1 = 0;
+      var c2 = 0;
+      for (final item in feed.items) {
+        if (_matchesSegment(item, 0)) c0++;
+        if (_matchesSegment(item, 1)) c1++;
+        if (_matchesSegment(item, 2)) c2++;
+      }
+      _cachedCounts = [c0, c1, c2];
+    }
+
+    if (!feedChanged &&
+        _lastSegment == _selectedSegment &&
+        _lastSeverity == _selectedSeverity &&
+        _lastReworkOnly == _reworkOnly &&
+        _lastStageFilter == _stageFilter &&
+        _lastQuery == _debouncedQuery) {
+      return;
+    }
+
+    final filtered = feed.items.where(_matchesActiveFilters).toList()
       ..sort((a, b) => AuditNcIdService.compareNcIdsGlobal(a.ncUniqueId, b.ncUniqueId));
+
+    final groups = <String, List<OmsNcItem>>{};
+    for (final item in filtered) {
+      groups.putIfAbsent('${item.site}__${item.turbine}', () => []).add(item);
+    }
+    _cachedGroupedEntries = groups.values.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+
+    _lastFeed = feed;
+    _lastRole = role;
+    _lastSegment = _selectedSegment;
+    _lastSeverity = _selectedSeverity;
+    _lastReworkOnly = _reworkOnly;
+    _lastStageFilter = _stageFilter;
+    _lastQuery = _debouncedQuery;
   }
 
   void _openMainCategories(String site, String turbine, List<OmsNcItem> list) {
@@ -142,13 +206,9 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
 
   @override
   Widget build(BuildContext context) {
-    final allItems = widget.feed.items;
-    final counts = [
-      allItems.where((i) => _matchesSegment(i, 0)).length,
-      allItems.where((i) => _matchesSegment(i, 1)).length,
-      allItems.where((i) => _matchesSegment(i, 2)).length,
-    ];
-    final filtered = _filterItems(allItems);
+    _refreshMemoized();
+    final counts = _cachedCounts;
+    final entries = _cachedGroupedEntries;
 
     return Column(
       children: [
@@ -163,56 +223,62 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
                 children: [
                   SizedBox(
                     width: 175,
-                    child: TextField(
-                      controller: _searchController,
-                      onChanged: (_) => setState(() {}),
-                      style: const TextStyle(fontSize: 12.5),
-                      decoration: InputDecoration(
-                        hintText: 'Search turbine, finding...',
-                        hintStyle: const TextStyle(fontSize: 12),
-                        prefixIcon: const Icon(Icons.search, size: 17),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 32,
-                          minHeight: 36,
-                        ),
-                        suffixIcon: _searchController.text.isNotEmpty
-                            ? IconButton(
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(
-                                  minWidth: 28,
-                                  minHeight: 28,
-                                ),
-                                icon: const Icon(Icons.close, size: 16),
-                                onPressed: () {
-                                  _searchController.clear();
-                                  setState(() {});
-                                },
-                              )
-                            : null,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 8,
-                        ),
-                        filled: true,
-                        fillColor: Theme.of(context).cardColor,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide(
-                            color: Theme.of(context)
-                                .dividerColor
-                                .withValues(alpha: 0.25),
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _searchController,
+                      builder: (context, value, _) {
+                        return TextField(
+                          controller: _searchController,
+                          onChanged: _onSearchChanged,
+                          style: const TextStyle(fontSize: 12.5),
+                          decoration: InputDecoration(
+                            hintText: 'Search turbine, finding...',
+                            hintStyle: const TextStyle(fontSize: 12),
+                            prefixIcon: const Icon(Icons.search, size: 17),
+                            prefixIconConstraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 36,
+                            ),
+                            suffixIcon: value.text.isNotEmpty
+                                ? IconButton(
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 28,
+                                      minHeight: 28,
+                                    ),
+                                    icon: const Icon(Icons.close, size: 16),
+                                    onPressed: () {
+                                      _searchDebounce?.cancel();
+                                      _searchController.clear();
+                                      setState(() => _debouncedQuery = '');
+                                    },
+                                  )
+                                : null,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 8,
+                            ),
+                            filled: true,
+                            fillColor: Theme.of(context).cardColor,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(
+                                color: Theme.of(context)
+                                    .dividerColor
+                                    .withValues(alpha: 0.25),
+                              ),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide(
+                                color: Theme.of(context)
+                                    .dividerColor
+                                    .withValues(alpha: 0.25),
+                              ),
+                            ),
                           ),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide(
-                            color: Theme.of(context)
-                                .dividerColor
-                                .withValues(alpha: 0.25),
-                          ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -278,9 +344,9 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
 
         // Always render Turbine Cards
         Expanded(
-          child: filtered.isEmpty
+          child: entries.isEmpty
               ? _buildEmptyState(context)
-              : _buildTurbineGroupedList(filtered),
+              : _buildTurbineGroupedList(entries),
         ),
       ],
     );
@@ -359,25 +425,37 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
     );
   }
 
-  Widget _buildTurbineGroupedList(List<OmsNcItem> items) {
-    final groups = <String, List<OmsNcItem>>{};
-    for (final item in items) {
-      groups.putIfAbsent('${item.site}__${item.turbine}', () => []).add(item);
-    }
-    final entries = groups.values.toList()
-      ..sort((a, b) => b.length.compareTo(a.length));
-
+  Widget _buildTurbineGroupedList(List<List<OmsNcItem>> entries) {
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        4,
+        16,
+        MediaQuery.paddingOf(context).bottom + 20,
+      ),
       itemCount: entries.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, idx) {
         final list = entries[idx];
         final first = list.first;
-        final cf = list.where((i) => i.severity == 'CF').length;
-        final mcf = list.where((i) => i.severity == 'MCF').length;
-        final aobs = list.where((i) => i.severity == 'Aobs').length;
-        final closed = list.where((i) => i.stage.isClosed).length;
+        var cf = 0;
+        var mcf = 0;
+        var aobs = 0;
+        var closed = 0;
+        for (final i in list) {
+          switch (i.severity) {
+            case 'CF':
+              cf++;
+              break;
+            case 'MCF':
+              mcf++;
+              break;
+            case 'Aobs':
+              aobs++;
+              break;
+          }
+          if (i.stage.isClosed) closed++;
+        }
         final color = cf > 0
             ? const Color(0xFFEF4444)
             : (closed == list.length

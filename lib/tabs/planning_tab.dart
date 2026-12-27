@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -5,7 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../core/auth/user_session_provider.dart';
-import '../screens/add_planning_screen.dart';
+import '../services/firestore_collection_cache.dart';
 import '../services/renom_auth_service.dart';
 import '../utils/canonical_schema.dart';
 import '../widgets/app_skeleton.dart';
@@ -21,13 +23,33 @@ class PlanningTab extends StatefulWidget {
 
 class _PlanningTabState extends State<PlanningTab> {
   final TextEditingController _searchController = TextEditingController();
-  
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _planningSub;
+  Timer? _searchDebounce;
+
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _allDocs = const [];
+  bool _hasLoaded = false;
+  Object? _streamError;
+
   String _searchQuery = '';
   String? _selectedState;
   String? _selectedSite;
   String? _selectedModel;
   DateTimeRange? _selectedDateRange;
   bool _myPlansOnly = false;
+
+  // Memoized filter results
+  int _lastDocsVersion = -1;
+  int _docsVersion = 0;
+  String? _lastSearch;
+  String? _lastState;
+  String? _lastSite;
+  String? _lastModel;
+  DateTimeRange? _lastDateRange;
+  bool? _lastMyPlansOnly;
+  String? _lastAssignedState;
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _cachedStateDocs = const [];
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _cachedModelDocs = const [];
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _cachedFilteredDocs = const [];
 
   bool get _hasRestrictedState =>
       widget.assignedState != null &&
@@ -43,9 +65,148 @@ class _PlanningTabState extends State<PlanningTab> {
     if (_hasRestrictedState) {
       _selectedState = widget.assignedState!.trim();
     }
+    _planningSub = FirestoreCollectionCache.instance
+        .watchPlanningData()
+        .listen(
+      (snapshot) {
+        final sorted = List<QueryDocumentSnapshot<Map<String, dynamic>>>.from(
+          snapshot.docs,
+        )..sort((a, b) {
+            final dA = CanonicalSchema.parseDate(a.data()['planned_date']);
+            final dB = CanonicalSchema.parseDate(b.data()['planned_date']);
+            if (dA == null && dB == null) return 0;
+            if (dA == null) return 1;
+            if (dB == null) return -1;
+            return dA.compareTo(dB);
+          });
+        if (!mounted) return;
+        setState(() {
+          _allDocs = sorted;
+          _hasLoaded = true;
+          _streamError = null;
+          _docsVersion++;
+        });
+      },
+      onError: (Object err) {
+        if (!mounted) return;
+        setState(() {
+          _streamError = err;
+          _hasLoaded = true;
+        });
+      },
+    );
     CanonicalSchema.preloadMasterLookups().then((_) {
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {
+          _docsVersion++;
+        });
+      }
     });
+  }
+
+  void _onSearchChanged(String val) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      final normalized = val.trim().toLowerCase();
+      if (normalized != _searchQuery) {
+        setState(() => _searchQuery = normalized);
+      }
+    });
+  }
+
+  void _refreshMemoized(BuildContext context) {
+    if (_lastDocsVersion == _docsVersion &&
+        _lastSearch == _searchQuery &&
+        _lastState == _selectedState &&
+        _lastSite == _selectedSite &&
+        _lastModel == _selectedModel &&
+        _lastDateRange == _selectedDateRange &&
+        _lastMyPlansOnly == _myPlansOnly &&
+        _lastAssignedState == widget.assignedState) {
+      return;
+    }
+
+    final effectiveStateLower = _effectiveState?.trim().toLowerCase();
+    final stateDocs = effectiveStateLower != null && effectiveStateLower.isNotEmpty
+        ? _allDocs.where((d) {
+            final s = _resolveStateName(d.data()).trim().toLowerCase();
+            return s == effectiveStateLower;
+          }).toList()
+        : _allDocs;
+
+    final modelDocs = _selectedSite != null
+        ? stateDocs.where((d) {
+            return _resolveSiteName(d.data()) == _selectedSite;
+          }).toList()
+        : stateDocs;
+
+    final auditorIdentity =
+        _myPlansOnly ? _currentAuditorIdentity(context) : null;
+
+    final filteredDocs = stateDocs.where((doc) {
+      final data = doc.data();
+
+      if (_myPlansOnly &&
+          auditorIdentity != null &&
+          !matchesAuditorPlan(
+            data,
+            auditorIds: auditorIdentity.ids,
+            auditorName: auditorIdentity.name,
+          )) {
+        return false;
+      }
+
+      final resolvedSite = _resolveSiteName(data);
+      final resolvedModel = _resolveModelName(data);
+      if (_selectedSite != null && resolvedSite != _selectedSite) return false;
+      if (_selectedModel != null && resolvedModel != _selectedModel) {
+        return false;
+      }
+
+      if (_searchQuery.isNotEmpty) {
+        final resolvedState = _resolveStateName(data);
+        final resolvedAuditor = _resolveAuditorDisplay(data);
+        final matchesSearch =
+            resolvedSite.toLowerCase().contains(_searchQuery) ||
+                resolvedModel.toLowerCase().contains(_searchQuery) ||
+                resolvedState.toLowerCase().contains(_searchQuery) ||
+                resolvedAuditor.toLowerCase().contains(_searchQuery);
+        if (!matchesSearch) return false;
+      }
+
+      if (_selectedDateRange != null) {
+        final date = CanonicalSchema.parseDate(
+          data['planned_date'] ??
+              data['plan_date'] ??
+              data['date'] ??
+              data['created_at'],
+        );
+        if (date != null) {
+          final inRange = date.isAfter(
+                _selectedDateRange!.start.subtract(const Duration(days: 1)),
+              ) &&
+              date.isBefore(
+                _selectedDateRange!.end.add(const Duration(days: 1)),
+              );
+          if (!inRange) return false;
+        }
+      }
+
+      return true;
+    }).toList();
+
+    _cachedStateDocs = stateDocs;
+    _cachedModelDocs = modelDocs;
+    _cachedFilteredDocs = filteredDocs;
+    _lastDocsVersion = _docsVersion;
+    _lastSearch = _searchQuery;
+    _lastState = _selectedState;
+    _lastSite = _selectedSite;
+    _lastModel = _selectedModel;
+    _lastDateRange = _selectedDateRange;
+    _lastMyPlansOnly = _myPlansOnly;
+    _lastAssignedState = widget.assignedState;
   }
 
   String _resolveStateName(Map<String, dynamic> data) =>
@@ -158,27 +319,30 @@ class _PlanningTabState extends State<PlanningTab> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    unawaited(_planningSub?.cancel());
     _searchController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.grey[100],
-      floatingActionButton: FloatingActionButton(
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (context) => AddPlanningScreen(assignedState: widget.assignedState),
-            ),
-          );
-        },
-        backgroundColor: const Color(0xFF00897B),
-        child: const Icon(Icons.add, color: Colors.white),
-      ),
-      body: Column(
+    _refreshMemoized(context);
+    final allDocs = _allDocs;
+    final stateDocs = _cachedStateDocs;
+    final modelDocs = _cachedModelDocs;
+    final filteredDocs = _cachedFilteredDocs;
+
+    final hasActiveFilters = (!_hasRestrictedState && _selectedState != null) ||
+        _selectedSite != null ||
+        _selectedModel != null ||
+        _selectedDateRange != null ||
+        _myPlansOnly ||
+        _searchQuery.isNotEmpty;
+
+    return ColoredBox(
+      color: Colors.grey[100]!,
+      child: Column(
         children: [
           // Modern Search Bar
           Padding(
@@ -188,7 +352,7 @@ class _PlanningTabState extends State<PlanningTab> {
               builder: (context, value, _) {
                 return TextField(
                   controller: _searchController,
-                  onChanged: (val) => setState(() => _searchQuery = val),
+                  onChanged: _onSearchChanged,
                   decoration: InputDecoration(
                     hintText: 'Search by site, WTG model, or state...',
                     hintStyle: TextStyle(fontSize: 13.5, color: Colors.grey.shade500),
@@ -197,6 +361,7 @@ class _PlanningTabState extends State<PlanningTab> {
                         ? IconButton(
                             icon: const Icon(Icons.close_rounded, size: 18, color: Colors.grey),
                             onPressed: () {
+                              _searchDebounce?.cancel();
                               _searchController.clear();
                               setState(() => _searchQuery = '');
                             },
@@ -223,161 +388,126 @@ class _PlanningTabState extends State<PlanningTab> {
             ),
           ),
 
-          // Modern Filter Bar (1-tap clear, cascading filters, searchable sheets, date presets)
+          // Modern Filter Bar (driven by the same single cached snapshot)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16.0),
-            child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance.collection('planning_data').snapshots(),
-              builder: (context, snapshot) {
-                final allDocs = snapshot.data?.docs ?? [];
-
-                // Filter docs by assigned/selected state for dependent chips (Site, Model)
-                final stateDocs = _hasRestrictedState
-                    ? allDocs.where((d) {
-                        final s = _resolveStateName(d.data() as Map<String, dynamic>).trim().toLowerCase();
-                        return s == widget.assignedState!.trim().toLowerCase();
-                      }).toList()
-                    : (_selectedState != null
-                        ? allDocs.where((d) {
-                            final s = _resolveStateName(d.data() as Map<String, dynamic>).trim().toLowerCase();
-                            return s == _selectedState!.trim().toLowerCase();
-                          }).toList()
-                        : allDocs);
-
-                // Further narrow WTG Model options when Site is selected
-                final modelDocs = _selectedSite != null
-                    ? stateDocs.where((d) {
-                        final site = _resolveSiteName(d.data() as Map<String, dynamic>);
-                        return site == _selectedSite;
-                      }).toList()
-                    : stateDocs;
-
-                final hasActiveFilters = (!_hasRestrictedState && _selectedState != null) ||
-                    _selectedSite != null ||
-                    _selectedModel != null ||
-                    _selectedDateRange != null ||
-                    _myPlansOnly ||
-                    _searchQuery.trim().isNotEmpty;
-
-                return Row(
-                  children: [
-                    if (hasActiveFilters) ...[
-                      InkWell(
-                        onTap: () {
-                          _searchController.clear();
-                          setState(() {
-                            _searchQuery = '';
-                            if (!_hasRestrictedState) _selectedState = null;
+            child: Row(
+              children: [
+                if (hasActiveFilters) ...[
+                  InkWell(
+                    onTap: () {
+                      _searchDebounce?.cancel();
+                      _searchController.clear();
+                      setState(() {
+                        _searchQuery = '';
+                        if (!_hasRestrictedState) _selectedState = null;
+                        _selectedSite = null;
+                        _selectedModel = null;
+                        _selectedDateRange = null;
+                        _myPlansOnly = false;
+                      });
+                    },
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade50,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.red.shade200),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.refresh_rounded, size: 14, color: Colors.red.shade700),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Reset',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.red.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                _buildFilterButton(
+                  label: 'State',
+                  icon: Icons.map_outlined,
+                  selectedValue: _effectiveState,
+                  onTap: () => _showStateFilterDialog(allDocs),
+                  onClear: _hasRestrictedState
+                      ? null
+                      : () => setState(() {
+                            _selectedState = null;
                             _selectedSite = null;
                             _selectedModel = null;
-                            _selectedDateRange = null;
-                            _myPlansOnly = false;
-                          });
-                        },
-                        borderRadius: BorderRadius.circular(20),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: Colors.red.shade50,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: Colors.red.shade200),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.refresh_rounded, size: 14, color: Colors.red.shade700),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Reset',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.red.shade700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    _buildFilterButton(
-                      label: 'State',
-                      icon: Icons.map_outlined,
-                      selectedValue: _effectiveState,
-                      onTap: () => _showStateFilterDialog(allDocs),
-                      onClear: _hasRestrictedState
-                          ? null
-                          : () => setState(() {
-                                _selectedState = null;
-                                _selectedSite = null;
-                                _selectedModel = null;
-                              }),
-                      isLocked: _hasRestrictedState,
-                    ),
-                    const SizedBox(width: 8),
-                    _buildFilterButton(
-                      label: 'Site',
-                      icon: Icons.location_on_outlined,
-                      selectedValue: _selectedSite,
-                      onTap: () => _showFilterDialog(
-                        'Site',
-                        stateDocs,
-                        _resolveSiteName,
-                        _selectedSite,
-                        (val) => setState(() {
-                          _selectedSite = val;
-                          // Clear incompatible model when site changes
-                          if (val != null && _selectedModel != null) {
-                            final validModels = stateDocs
-                                .where((d) => _resolveSiteName(d.data() as Map<String, dynamic>) == val)
-                                .map((d) => _resolveModelName(d.data() as Map<String, dynamic>))
-                                .toSet();
-                            if (!validModels.contains(_selectedModel)) {
-                              _selectedModel = null;
-                            }
-                          }
-                        }),
-                      ),
-                      onClear: () => setState(() {
-                        _selectedSite = null;
-                      }),
-                    ),
-                    const SizedBox(width: 8),
-                    _buildFilterButton(
-                      label: 'WTG Model',
-                      icon: Icons.wind_power_outlined,
-                      selectedValue: _selectedModel,
-                      onTap: () => _showFilterDialog(
-                        'WTG Model',
-                        modelDocs,
-                        _resolveModelName,
-                        _selectedModel,
-                        (val) => setState(() => _selectedModel = val),
-                      ),
-                      onClear: () => setState(() => _selectedModel = null),
-                    ),
-                    const SizedBox(width: 8),
-                    _buildDateFilterButton(),
-                    const SizedBox(width: 8),
-                    FilterChip(
-                      label: const Text('My Plans', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                      selected: _myPlansOnly,
-                      selectedColor: const Color(0xFF00897B),
-                      checkmarkColor: Colors.white,
-                      labelStyle: TextStyle(
-                        color: _myPlansOnly ? Colors.white : const Color(0xFF1E293B),
-                      ),
-                      backgroundColor: Colors.white,
-                      side: BorderSide(
-                        color: _myPlansOnly ? const Color(0xFF00897B) : const Color(0xFFE2E8F0),
-                      ),
-                      onSelected: (val) => setState(() => _myPlansOnly = val),
-                    ),
-                  ],
-                );
-              },
+                          }),
+                  isLocked: _hasRestrictedState,
+                ),
+                const SizedBox(width: 8),
+                _buildFilterButton(
+                  label: 'Site',
+                  icon: Icons.location_on_outlined,
+                  selectedValue: _selectedSite,
+                  onTap: () => _showFilterDialog(
+                    'Site',
+                    stateDocs,
+                    _resolveSiteName,
+                    _selectedSite,
+                    (val) => setState(() {
+                      _selectedSite = val;
+                      if (val != null && _selectedModel != null) {
+                        final validModels = stateDocs
+                            .where((d) => _resolveSiteName(d.data()) == val)
+                            .map((d) => _resolveModelName(d.data()))
+                            .toSet();
+                        if (!validModels.contains(_selectedModel)) {
+                          _selectedModel = null;
+                        }
+                      }
+                    }),
+                  ),
+                  onClear: () => setState(() {
+                    _selectedSite = null;
+                  }),
+                ),
+                const SizedBox(width: 8),
+                _buildFilterButton(
+                  label: 'WTG Model',
+                  icon: Icons.wind_power_outlined,
+                  selectedValue: _selectedModel,
+                  onTap: () => _showFilterDialog(
+                    'WTG Model',
+                    modelDocs,
+                    _resolveModelName,
+                    _selectedModel,
+                    (val) => setState(() => _selectedModel = val),
+                  ),
+                  onClear: () => setState(() => _selectedModel = null),
+                ),
+                const SizedBox(width: 8),
+                _buildDateFilterButton(),
+                const SizedBox(width: 8),
+                FilterChip(
+                  label: const Text('My Plans', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  selected: _myPlansOnly,
+                  selectedColor: const Color(0xFF00897B),
+                  checkmarkColor: Colors.white,
+                  labelStyle: TextStyle(
+                    color: _myPlansOnly ? Colors.white : const Color(0xFF1E293B),
+                  ),
+                  backgroundColor: Colors.white,
+                  side: BorderSide(
+                    color: _myPlansOnly ? const Color(0xFF00897B) : const Color(0xFFE2E8F0),
+                  ),
+                  onSelected: (val) => setState(() => _myPlansOnly = val),
+                ),
+              ],
             ),
           ),
 
@@ -385,85 +515,24 @@ class _PlanningTabState extends State<PlanningTab> {
 
           // List of Plans
           Expanded(
-            child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('planning_data')
-                  .orderBy('planned_date', descending: false)
-                  .snapshots(),
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Center(child: Text('Error: ${snapshot.error}'));
-                }
-                if (!snapshot.hasData) {
-                  return AppSkeleton.list(context);
-                }
-
-                final docs = snapshot.data!.docs;
-                final auditorIdentity = _currentAuditorIdentity(context);
-
-                // Apply Filters
-                final filteredDocs = docs.where((doc) {
-                   final data = doc.data() as Map<String, dynamic>;
-
-                   // 0. My Plans (auditor_id / auditor_uids first, auditors fallback)
-                   if (_myPlansOnly &&
-                       !matchesAuditorPlan(
-                         data,
-                         auditorIds: auditorIdentity.ids,
-                         auditorName: auditorIdentity.name,
-                       )) {
-                     return false;
-                   }
-                   
-                   // 1. Search Filter
-                   final searchLower = _searchQuery.toLowerCase();
-                   final resolvedSite = _resolveSiteName(data);
-                   final resolvedModel = _resolveModelName(data);
-                   final resolvedState = _resolveStateName(data);
-                   final resolvedAuditor = _resolveAuditorDisplay(data);
-                   
-                   final matchesSearch = searchLower.isEmpty ||
-                       resolvedSite.toLowerCase().contains(searchLower) || 
-                       resolvedModel.toLowerCase().contains(searchLower) || 
-                       resolvedState.toLowerCase().contains(searchLower) ||
-                       resolvedAuditor.toLowerCase().contains(searchLower);
-                   
-                   // 2. Chip Filters
-                   final effectiveState = _effectiveState?.trim().toLowerCase();
-                   final docState = resolvedState.trim().toLowerCase();
-                   final matchesState = effectiveState == null || docState == effectiveState;
-
-                   final matchesSite = _selectedSite == null || resolvedSite == _selectedSite;
-                   final matchesModel = _selectedModel == null || resolvedModel == _selectedModel;
-                   
-                   // 3. Date Filter
-                   var matchesDate = true;
-                   if (_selectedDateRange != null) {
-                     final date = CanonicalSchema.parseDate(
-                       data['planned_date'] ?? data['plan_date'] ?? data['date'] ?? data['created_at'],
-                     );
-                     if (date != null) {
-                       matchesDate = date.isAfter(_selectedDateRange!.start.subtract(const Duration(days: 1))) && 
-                                     date.isBefore(_selectedDateRange!.end.add(const Duration(days: 1)));
-                     }
-                   }
-
-                   return matchesSearch && matchesState && matchesSite && matchesModel && matchesDate;
-                }).toList();
-
-                if (filteredDocs.isEmpty) {
-                  return const Center(child: Text('No plans found'));
-                }
-
-                return ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  itemCount: filteredDocs.length,
-                  itemBuilder: (context, index) {
-                    return _buildPlanCard(filteredDocs[index]);
-                  },
-                );
-              },
-            ),
+            child: _streamError != null && _allDocs.isEmpty
+                ? Center(child: Text('Error: $_streamError'))
+                : !_hasLoaded
+                    ? AppSkeleton.list(context)
+                    : filteredDocs.isEmpty
+                        ? const Center(child: Text('No plans found'))
+                        : ListView.builder(
+                            padding: EdgeInsets.fromLTRB(
+                              16,
+                              8,
+                              16,
+                              MediaQuery.paddingOf(context).bottom + 88,
+                            ),
+                            itemCount: filteredDocs.length,
+                            itemBuilder: (context, index) {
+                              return _buildPlanCard(filteredDocs[index]);
+                            },
+                          ),
           ),
         ],
       ),
@@ -753,27 +822,30 @@ class _PlanningTabState extends State<PlanningTab> {
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
         builder: (context) {
-          return Container(
-            padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Select State',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 12),
-                ListTile(
-                  leading: const Icon(Icons.lock, color: Color(0xFF00897B)),
-                  title: Text(
-                    widget.assignedState!,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          return SafeArea(
+            top: false,
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Select State',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                   ),
-                  subtitle: const Text('State locked to your assigned region'),
-                  trailing: const Icon(Icons.check_circle, color: Color(0xFF00897B)),
-                  onTap: () => Navigator.pop(context),
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  ListTile(
+                    leading: const Icon(Icons.lock, color: Color(0xFF00897B)),
+                    title: Text(
+                      widget.assignedState!,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                    subtitle: const Text('State locked to your assigned region'),
+                    trailing: const Icon(Icons.check_circle, color: Color(0xFF00897B)),
+                    onTap: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
             ),
           );
         },

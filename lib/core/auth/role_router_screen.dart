@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import '../../dashboard_screen.dart';
@@ -11,6 +10,7 @@ import '../../oms/models/oms_user_profile.dart';
 import '../../oms/screens/oms_dashboard_screen.dart';
 import '../../screens/login_screen.dart';
 import '../../services/renom_auth_service.dart';
+import '../../widgets/renom_loading_indicator.dart';
 import '../design/app_design_tokens.dart';
 import 'user_session_provider.dart';
 
@@ -97,7 +97,9 @@ class _RoleRouterScreenState extends State<RoleRouterScreen> {
               : omsRole.defaultDisplayTitle,
           teamType: session.teamType,
           assignedState: session.assignedState ?? '',
+          assignedStateId: session.assignedStateId ?? '',
           assignedSites: session.assignedSites,
+          assignedSiteIds: session.assignedSiteIds,
         );
         return OmsDashboardScreen(userProfile: profile);
       }
@@ -113,30 +115,7 @@ class _RoleRouterScreenState extends State<RoleRouterScreen> {
     if (!_resolutionAttempted || sessionProvider.isLoading) {
       return Scaffold(
         backgroundColor: AppDesignTokens.canvas(context),
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SvgPicture.asset(
-                'assets/images/renom_logo.svg',
-                height: 44,
-              ),
-              const SizedBox(height: 20),
-              const CircularProgressIndicator(
-                color: AppDesignTokens.primaryTeal,
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Loading workspace...',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppDesignTokens.mutedText(context),
-                ),
-              ),
-            ],
-          ),
-        ),
+        body: const RenomWorkspaceLoader(),
       );
     }
 

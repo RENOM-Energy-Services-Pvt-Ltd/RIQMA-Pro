@@ -96,6 +96,11 @@ class CanonicalSchema {
   static DateTime? _masterCacheLoadedAt;
   static Future<void>? _masterPreloadInFlight;
   static bool _turbinesPreloaded = false;
+  static int _masterLookupsGeneration = 0;
+
+  /// Monotonically increasing counter incremented whenever master lookups reload
+  /// or a label mapping changes.
+  static int get masterLookupsGeneration => _masterLookupsGeneration;
 
   static final Map<String, String> _stateIdToName = <String, String>{};
   static final Map<String, String> _zoneIdToName = <String, String>{};
@@ -300,6 +305,7 @@ class CanonicalSchema {
       );
 
       _masterCacheLoadedAt = DateTime.now();
+      _masterLookupsGeneration++;
     } catch (_) {
       // Ignore offline/test errors; callers fall back to raw fields.
     }
@@ -312,32 +318,33 @@ class CanonicalSchema {
     final cleanLabel = label.trim();
     if (cleanId.isEmpty || cleanLabel.isEmpty) return;
 
+    Map<String, String>? target;
     switch (kind.trim().toLowerCase()) {
       case 'state':
       case 'states':
       case 'state_id':
-        _stateIdToName[cleanId] = cleanLabel;
+        target = _stateIdToName;
         break;
       case 'zone':
       case 'zones':
       case 'zone_id':
-        _zoneIdToName[cleanId] = cleanLabel;
+        target = _zoneIdToName;
         break;
       case 'site':
       case 'sites':
       case 'site_id':
-        _siteIdToName[cleanId] = cleanLabel;
+        target = _siteIdToName;
         break;
       case 'customer':
       case 'customers':
       case 'customer_id':
-        _customerIdToName[cleanId] = cleanLabel;
+        target = _customerIdToName;
         break;
       case 'turbine':
       case 'turbines':
       case 'turbinename':
       case 'turbine_id':
-        _turbineIdToName[cleanId] = cleanLabel;
+        target = _turbineIdToName;
         break;
       case 'turbine_model':
       case 'turbinemodel':
@@ -345,39 +352,44 @@ class CanonicalSchema {
       case 'turbinemodels':
       case 'turbine_model_id':
       case 'model':
-        _turbineModelIdToName[cleanId] = cleanLabel;
+        target = _turbineModelIdToName;
         break;
       case 'main_category':
       case 'main_categories':
       case 'category':
       case 'main_category_id':
-        _mainCategoryIdToName[cleanId] = cleanLabel;
+        target = _mainCategoryIdToName;
         break;
       case 'sub_category':
       case 'sub_categories':
       case 'sub_category_id':
-        _subCategoryIdToName[cleanId] = cleanLabel;
+        target = _subCategoryIdToName;
         break;
       case 'reference':
       case 'references':
       case 'reference_id':
-        _referenceIdToName[cleanId] = cleanLabel;
+        target = _referenceIdToName;
         break;
       case 'nc_category':
       case 'nc_categories':
       case 'nc_category_id':
-        _ncCategoryIdToName[cleanId] = cleanLabel;
+        target = _ncCategoryIdToName;
         break;
       case 'root_cause':
       case 'root_causes':
       case 'root_cause_id':
-        _rootCauseIdToName[cleanId] = cleanLabel;
+        target = _rootCauseIdToName;
         break;
       case 'material_status':
       case 'material_statuses':
       case 'material_status_id':
-        _materialStatusIdToName[cleanId] = cleanLabel;
+        target = _materialStatusIdToName;
         break;
+    }
+
+    if (target != null && target[cleanId] != cleanLabel) {
+      target[cleanId] = cleanLabel;
+      _masterLookupsGeneration++;
     }
   }
 

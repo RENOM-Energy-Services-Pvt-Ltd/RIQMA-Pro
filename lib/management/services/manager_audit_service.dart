@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/auth/user_session_provider.dart';
 import '../../services/activity_log_service.dart';
 import '../../services/audit_nc_id_service.dart';
+import '../../services/firestore_collection_cache.dart';
 import '../../utils/canonical_schema.dart';
 import 'manager_mis_sync_service.dart';
 
@@ -510,29 +511,65 @@ class ManagerAuditService {
     final hasStateFilter =
         !UserSessionProvider.isNonTerritorialState(assignedState);
     final targetState = assignedState?.trim().toLowerCase() ?? '';
+    final parsedById = <String, AuditSubmissionItem>{};
+    var initialized = false;
+    var lastLookupGen = -1;
 
-    return FirebaseFirestore.instance
-        .collection('audit_submissions')
-        .snapshots()
+    bool matchesScope(AuditSubmissionItem item) {
+      if (!hasStateFilter) return true;
+      final docState = item.state.trim().toLowerCase();
+      return docState.isEmpty || docState == targetState;
+    }
+
+    return FirestoreCollectionCache.instance
+        .watchAuditSubmissions()
         .asyncMap((snapshot) async {
       await _ensureLookupsLoaded();
-      final items = <AuditSubmissionItem>[];
-      for (final doc in snapshot.docs) {
-        final data = doc.data();
-        final item = AuditSubmissionItem.fromMap(
-          doc.id,
-          data,
-          siteToStateFallback: _siteToStateFallback,
-        );
-        if (hasStateFilter) {
-          final docState = item.state.trim().toLowerCase();
-          if (docState.isNotEmpty && docState != targetState) {
-            continue;
+      final currentLookupGen = CanonicalSchema.masterLookupsGeneration;
+
+      if (!initialized ||
+          lastLookupGen != currentLookupGen ||
+          snapshot.docChanges.isEmpty) {
+        parsedById.clear();
+        for (final doc in snapshot.docs) {
+          final item = AuditSubmissionItem.fromMap(
+            doc.id,
+            doc.data(),
+            siteToStateFallback: _siteToStateFallback,
+          );
+          if (matchesScope(item)) {
+            parsedById[doc.id] = item;
           }
         }
-        items.add(item);
+        initialized = true;
+        lastLookupGen = currentLookupGen;
+      } else {
+        for (final change in snapshot.docChanges) {
+          final docId = change.doc.id;
+          if (change.type == DocumentChangeType.removed) {
+            parsedById.remove(docId);
+          } else {
+            final data = change.doc.data();
+            if (data == null) {
+              parsedById.remove(docId);
+            } else {
+              final item = AuditSubmissionItem.fromMap(
+                docId,
+                data,
+                siteToStateFallback: _siteToStateFallback,
+              );
+              if (matchesScope(item)) {
+                parsedById[docId] = item;
+              } else {
+                parsedById.remove(docId);
+              }
+            }
+          }
+        }
       }
-      items.sort((a, b) => b.auditDate.compareTo(a.auditDate));
+
+      final items = parsedById.values.toList()
+        ..sort((a, b) => b.auditDate.compareTo(a.auditDate));
       return items;
     });
   }

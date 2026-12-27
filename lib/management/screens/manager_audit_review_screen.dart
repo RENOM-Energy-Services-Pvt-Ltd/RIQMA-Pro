@@ -950,6 +950,8 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                     Image.network(
                       url,
                       fit: BoxFit.cover,
+                      cacheWidth: 240,
+                      filterQuality: FilterQuality.low,
                       errorBuilder: (ctx, err, st) => Center(
                         child: Text(
                           'Image',
@@ -1032,29 +1034,31 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
       final approvedDate = item.approvedAt != null
           ? DateFormat('dd MMM yyyy').format(item.approvedAt!)
           : '';
-      return SafeArea(
-        top: false,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: AppDesignTokens.cardSurface(context),
-            border: Border(
-              top: BorderSide(color: AppDesignTokens.hairlineBorder(context)),
-            ),
+      return Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: AppDesignTokens.cardSurface(context),
+          border: Border(
+            top: BorderSide(color: AppDesignTokens.hairlineBorder(context)),
           ),
-          child: Text(
-            item.approvedByName.isNotEmpty
-                ? 'Approved by ${item.approvedByName}${approvedDate.isNotEmpty ? ' on $approvedDate' : ''}'
-                : 'Audit Approved',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: AppDesignTokens.badgeColors(
-                context,
-                CleanBadgeTone.approved,
-              ).fg,
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Text(
+              item.approvedByName.isNotEmpty
+                  ? 'Approved by ${item.approvedByName}${approvedDate.isNotEmpty ? ' on $approvedDate' : ''}'
+                  : 'Audit Approved',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppDesignTokens.badgeColors(
+                  context,
+                  CleanBadgeTone.approved,
+                ).fg,
+              ),
             ),
           ),
         ),
@@ -1064,79 +1068,81 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     final hasFlaggedTasks = _pendingTaskMarks.values
         .any((m) => m.status.toLowerCase() == 'correction');
 
-    return SafeArea(
-      top: false,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        decoration: BoxDecoration(
-          color: AppDesignTokens.cardSurface(context),
-          border: Border(
-            top: BorderSide(color: AppDesignTokens.hairlineBorder(context)),
-          ),
+    return Container(
+      decoration: BoxDecoration(
+        color: AppDesignTokens.cardSurface(context),
+        border: Border(
+          top: BorderSide(color: AppDesignTokens.hairlineBorder(context)),
         ),
-        child: Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _isSubmitting ? null : _showCorrectionSheet,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppDesignTokens.badgeColors(
-                    context,
-                    CleanBadgeTone.correction,
-                  ).fg,
-                  side: BorderSide(
-                    color: AppDesignTokens.badgeColors(
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _isSubmitting ? null : _showCorrectionSheet,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppDesignTokens.badgeColors(
                       context,
                       CleanBadgeTone.correction,
                     ).fg,
+                    side: BorderSide(
+                      color: AppDesignTokens.badgeColors(
+                        context,
+                        CleanBadgeTone.correction,
+                      ).fg,
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(11),
+                    ),
                   ),
-                  padding: const EdgeInsets.symmetric(vertical: 13),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(11),
+                  child: const Text(
+                    'Send for Correction',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                   ),
-                ),
-                child: const Text(
-                  'Send for Correction',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                 ),
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ElevatedButton(
-                onPressed: (_isSubmitting || hasFlaggedTasks)
-                    ? null
-                    : _showApproveSheet,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppDesignTokens.primaryTeal,
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor:
-                      AppDesignTokens.primaryTeal.withValues(alpha: 0.45),
-                  padding: const EdgeInsets.symmetric(vertical: 13),
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(11),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: (_isSubmitting || hasFlaggedTasks)
+                      ? null
+                      : _showApproveSheet,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppDesignTokens.primaryTeal,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor:
+                        AppDesignTokens.primaryTeal.withValues(alpha: 0.45),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(11),
+                    ),
                   ),
+                  child: _isSubmitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2.2,
+                          ),
+                        )
+                      : const Text(
+                          'Approve Audit',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                 ),
-                child: _isSubmitting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          color: Colors.white,
-                          strokeWidth: 2.2,
-                        ),
-                      )
-                    : const Text(
-                        'Approve Audit',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1155,14 +1161,16 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
       builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                16,
-                16,
-                MediaQuery.of(ctx).viewInsets.bottom + 16,
-              ),
-              child: SingleChildScrollView(
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  16,
+                  16,
+                  MediaQuery.viewInsetsOf(ctx).bottom + 16,
+                ),
+                child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1238,6 +1246,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                     ),
                   ],
                 ),
+                ),
               ),
             );
           },
@@ -1292,84 +1301,87 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
       builder: (sheetCtx) {
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            MediaQuery.of(sheetCtx).viewInsets.bottom + 16,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Approve Audit',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    color: AppDesignTokens.primaryText(context),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppDesignTokens.subtleSurface(context),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppDesignTokens.hairlineBorder(context),
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              MediaQuery.viewInsetsOf(sheetCtx).bottom + 16,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Approve Audit',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: AppDesignTokens.primaryText(context),
                     ),
                   ),
-                  child: CleanKeyValueGrid(
-                    columns: 3,
-                    items: [
-                      CleanKeyValue(
-                        label: 'Overall Score',
-                        value:
-                            '${summary.overallScore}/15 (${summary.overallCompliance.round()}%)',
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppDesignTokens.subtleSurface(context),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppDesignTokens.hairlineBorder(context),
                       ),
-                      CleanKeyValue(
-                        label: 'Workman Score',
-                        value:
-                            '${summary.workmanScore}/15 (${summary.workmanCompliance.round()}%)',
-                      ),
-                      CleanKeyValue(
-                        label: 'Total NCs',
-                        value: '${summary.totalNcCount}',
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: remarkController,
-                  maxLines: 2,
-                  decoration: InputDecoration(
-                    labelText: 'Approval Remark (Optional)',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: CleanKeyValueGrid(
+                      columns: 3,
+                      items: [
+                        CleanKeyValue(
+                          label: 'Overall Score',
+                          value:
+                              '${summary.overallScore}/15 (${summary.overallCompliance.round()}%)',
+                        ),
+                        CleanKeyValue(
+                          label: 'Workman Score',
+                          value:
+                              '${summary.workmanScore}/15 (${summary.workmanCompliance.round()}%)',
+                        ),
+                        CleanKeyValue(
+                          label: 'Total NCs',
+                          value: '${summary.totalNcCount}',
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(sheetCtx, true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppDesignTokens.primaryTeal,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: remarkController,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: 'Approval Remark (Optional)',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
                   ),
-                  child: const Text(
-                    'Confirm Approve Audit',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(sheetCtx, true),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppDesignTokens.primaryTeal,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    child: const Text(
+                      'Confirm Approve Audit',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         );

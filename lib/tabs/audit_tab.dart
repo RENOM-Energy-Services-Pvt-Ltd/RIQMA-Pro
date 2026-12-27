@@ -4,7 +4,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
-import '../screens/audit/unplanned_audit_screen.dart';
 import '../screens/audit_main_categories_screen.dart';
 
 import '../services/audit_manager.dart';
@@ -23,11 +22,19 @@ class AuditTab extends StatefulWidget {
 
 class _AuditTabState extends State<AuditTab> {
   User? _currentUser;
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _approvedPlansStream;
 
   @override
   void initState() {
     super.initState();
     _currentUser = FirebaseAuth.instance.currentUser;
+    if (_currentUser != null) {
+      _approvedPlansStream = FirebaseFirestore.instance
+          .collection('planning_data')
+          .where('auditor_id', isEqualTo: _currentUser!.uid)
+          .where('status', isEqualTo: 'approved')
+          .snapshots();
+    }
   }
 
   @override
@@ -38,8 +45,7 @@ class _AuditTabState extends State<AuditTab> {
 
 
 
-    return Scaffold(
-      body: Column(
+    return Column(
         children: [
           // ─── OFFLINE SYNC STATUS BAR ───
           ListenableBuilder(
@@ -115,13 +121,8 @@ class _AuditTabState extends State<AuditTab> {
           ),
 
           Expanded(
-            child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('planning_data')
-                  .where('auditor_id', isEqualTo: _currentUser!.uid)
-                  .where('status', isEqualTo: 'approved')
-                  // .orderBy('planned_date', descending: false)
-                  .snapshots(),
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _approvedPlansStream,
               builder: (context, snapshot) {
           if (snapshot.hasError) {
             return Center(child: Text('Error: ${snapshot.error}'));
@@ -147,10 +148,15 @@ class _AuditTabState extends State<AuditTab> {
           }
 
           return ListView.builder(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              MediaQuery.paddingOf(context).bottom + 88,
+            ),
             itemCount: docs.length,
             itemBuilder: (context, index) {
-              final data = docs[index].data() as Map<String, dynamic>;
+              final data = docs[index].data();
               final docId = docs[index].id;
               
               // Extract data safely
@@ -230,21 +236,7 @@ class _AuditTabState extends State<AuditTab> {
       ),
     ),
   ],
-),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (context) => UnplannedAuditScreen(assignedState: widget.assignedState),
-            ),
-          );
-        },
-        label: const Text('Unplanned Audit'),
-        icon: const Icon(Icons.add_task),
-        backgroundColor: const Color(0xFF00897B),
-      ),
-    );
+);
   }
 
   void _activeAuditPlan(BuildContext context, Map<String, dynamic> planData, String planId) {

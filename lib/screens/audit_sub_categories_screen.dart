@@ -242,7 +242,12 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
       ),
       body: _isLoading
           ? GridView.builder(
-              padding: const EdgeInsets.all(16.0),
+              padding: EdgeInsets.fromLTRB(
+                16.0,
+                16.0,
+                16.0,
+                16.0 + MediaQuery.paddingOf(context).bottom,
+              ),
               physics: const NeverScrollableScrollPhysics(),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
@@ -267,7 +272,12 @@ class _AuditSubCategoriesScreenState extends State<AuditSubCategoriesScreen> {
                   ),
                 )
           : GridView.builder(
-              padding: const EdgeInsets.all(16.0),
+              padding: EdgeInsets.fromLTRB(
+                16.0,
+                16.0,
+                16.0,
+                16.0 + MediaQuery.paddingOf(context).bottom,
+              ),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
                 crossAxisSpacing: 16,

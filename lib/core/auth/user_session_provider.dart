@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../oms/services/oms_nc_repository.dart';
+import '../../services/firestore_collection_cache.dart';
 import '../../services/renom_auth_service.dart';
 import '../../utils/canonical_schema.dart';
 
@@ -244,6 +248,9 @@ class UserSessionProvider extends ChangeNotifier {
         notifyListeners();
         return null;
       }
+
+      // Warm master lookups in parallel with Firestore user profile lookup.
+      unawaited(CanonicalSchema.preloadMasterLookups());
 
       Map<String, dynamic>? firestoreUserData;
       var uid = fbUser?.uid ?? '';
@@ -513,6 +520,10 @@ class UserSessionProvider extends ChangeNotifier {
     _session = null;
     _error = null;
     _isLoading = false;
+    FirestoreCollectionCache.instance.reset();
+    try {
+      OmsNcRepository.instance.clearCache();
+    } catch (_) {}
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_workspacePrefKey);

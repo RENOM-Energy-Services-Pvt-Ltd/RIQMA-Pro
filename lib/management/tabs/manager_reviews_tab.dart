@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -45,6 +47,7 @@ class ManagerReviewsTab extends StatefulWidget {
 
 class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
   int _reviewMode = 0; // 0 = Audit Reviews, 1 = NC Approvals
   String _searchQuery = '';
   String? _selectedState;
@@ -53,6 +56,22 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
   String? _selectedAuditor;
   late OmsUserProfile _omsProfile;
   late Stream<OmsNcFeedSnapshot> _ncFeedStream;
+
+  List<AuditSubmissionItem>? _lastAudits;
+  int? _lastSegment;
+  String? _lastSearch;
+  String? _lastState;
+  String? _lastSite;
+  String? _lastModel;
+  String? _lastAuditor;
+  int _cachedPendingCount = 0;
+  int _cachedCorrectionCount = 0;
+  int _cachedApprovedCount = 0;
+  List<String> _cachedStates = const [];
+  List<String> _cachedSites = const [];
+  List<String> _cachedModels = const [];
+  List<String> _cachedAuditors = const [];
+  List<AuditSubmissionItem> _cachedFiltered = const [];
 
   @override
   void initState() {
@@ -79,13 +98,121 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
       roleDisplay: widget.session.roleLabel,
       teamType: 'management',
       assignedState: widget.session.assignedState ?? '',
+      assignedStateId: widget.session.assignedStateId ?? '',
       assignedSites: widget.session.assignedSites,
+      assignedSiteIds: widget.session.assignedSiteIds,
     );
     _ncFeedStream = OmsNcRepository.instance.watchNcFeed(_omsProfile);
   }
 
+  void _onSearchChanged(String raw) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      final q = raw.trim().toLowerCase();
+      if (q != _searchQuery) {
+        setState(() => _searchQuery = q);
+      }
+    });
+  }
+
+  void _refreshMemoized() {
+    final auditsChanged = !identical(_lastAudits, widget.audits);
+    if (!auditsChanged &&
+        _lastSegment == widget.selectedSegment &&
+        _lastSearch == _searchQuery &&
+        _lastState == _selectedState &&
+        _lastSite == _selectedSite &&
+        _lastModel == _selectedModel &&
+        _lastAuditor == _selectedAuditor) {
+      return;
+    }
+
+    if (auditsChanged) {
+      var pending = 0;
+      var correction = 0;
+      var approved = 0;
+      final stateSet = <String>{};
+      final auditorSet = <String>{};
+      for (final a in widget.audits) {
+        switch (a.bucket) {
+          case AuditReviewBucket.pendingReview:
+            pending++;
+            break;
+          case AuditReviewBucket.correction:
+            correction++;
+            break;
+          case AuditReviewBucket.approved:
+            approved++;
+            break;
+          case AuditReviewBucket.selfReview:
+            break;
+        }
+        if (a.state.isNotEmpty) stateSet.add(a.state);
+        if (a.auditorName.isNotEmpty) auditorSet.add(a.auditorName);
+      }
+      _cachedPendingCount = pending;
+      _cachedCorrectionCount = correction;
+      _cachedApprovedCount = approved;
+      _cachedStates = stateSet.toList()..sort();
+      _cachedAuditors = auditorSet.toList()..sort();
+    }
+
+    final siteSet = <String>{};
+    final modelSet = <String>{};
+    final filtered = <AuditSubmissionItem>[];
+    for (final a in widget.audits) {
+      final matchesStateOpt = _selectedState == null || a.state == _selectedState;
+      if (matchesStateOpt && a.site.isNotEmpty) siteSet.add(a.site);
+      final matchesSiteOpt = _selectedSite == null || a.site == _selectedSite;
+      if (matchesStateOpt && matchesSiteOpt && a.turbineModel.isNotEmpty) {
+        modelSet.add(a.turbineModel);
+      }
+
+      switch (widget.selectedSegment) {
+        case 0:
+          if (a.bucket != AuditReviewBucket.pendingReview) continue;
+          break;
+        case 1:
+          if (a.bucket != AuditReviewBucket.correction) continue;
+          break;
+        case 2:
+          if (a.bucket != AuditReviewBucket.approved) continue;
+          break;
+      }
+
+      if (!matchesStateOpt) continue;
+      if (!matchesSiteOpt) continue;
+      if (_selectedModel != null && a.turbineModel != _selectedModel) continue;
+      if (_selectedAuditor != null && a.auditorName != _selectedAuditor) {
+        continue;
+      }
+      if (_searchQuery.isNotEmpty) {
+        final matches = a.site.toLowerCase().contains(_searchQuery) ||
+            a.turbine.toLowerCase().contains(_searchQuery) ||
+            a.auditorName.toLowerCase().contains(_searchQuery) ||
+            a.turbineModel.toLowerCase().contains(_searchQuery) ||
+            a.state.toLowerCase().contains(_searchQuery);
+        if (!matches) continue;
+      }
+      filtered.add(a);
+    }
+
+    _cachedSites = siteSet.toList()..sort();
+    _cachedModels = modelSet.toList()..sort();
+    _cachedFiltered = filtered;
+    _lastAudits = widget.audits;
+    _lastSegment = widget.selectedSegment;
+    _lastSearch = _searchQuery;
+    _lastState = _selectedState;
+    _lastSite = _selectedSite;
+    _lastModel = _selectedModel;
+    _lastAuditor = _selectedAuditor;
+  }
+
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -224,86 +351,21 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
       return AppSkeleton.list(context);
     }
 
-    final pendingCount = widget.audits
-        .where((a) => a.bucket == AuditReviewBucket.pendingReview)
-        .length;
-    final correctionCount = widget.audits
-        .where((a) => a.bucket == AuditReviewBucket.correction)
-        .length;
-    final approvedCount = widget.audits
-        .where((a) => a.bucket == AuditReviewBucket.approved)
-        .length;
-
-    final states = widget.audits
-        .map((a) => a.state)
-        .where((s) => s.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-    final sites = widget.audits
-        .where((a) => _selectedState == null || a.state == _selectedState)
-        .map((a) => a.site)
-        .where((s) => s.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-    final models = widget.audits
-        .where((a) =>
-            (_selectedState == null || a.state == _selectedState) &&
-            (_selectedSite == null || a.site == _selectedSite))
-        .map((a) => a.turbineModel)
-        .where((s) => s.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-    final auditors = widget.audits
-        .map((a) => a.auditorName)
-        .where((s) => s.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-
-    final filtered = widget.audits.where((a) {
-      switch (widget.selectedSegment) {
-        case 0:
-          if (a.bucket != AuditReviewBucket.pendingReview) return false;
-          break;
-        case 1:
-          if (a.bucket != AuditReviewBucket.correction) return false;
-          break;
-        case 2:
-          if (a.bucket != AuditReviewBucket.approved) return false;
-          break;
-        default:
-          break;
-      }
-
-      if (_selectedState != null && a.state != _selectedState) return false;
-      if (_selectedSite != null && a.site != _selectedSite) return false;
-      if (_selectedModel != null && a.turbineModel != _selectedModel) {
-        return false;
-      }
-      if (_selectedAuditor != null && a.auditorName != _selectedAuditor) {
-        return false;
-      }
-
-      final q = _searchQuery.trim().toLowerCase();
-      if (q.isNotEmpty) {
-        final matches = a.site.toLowerCase().contains(q) ||
-            a.turbine.toLowerCase().contains(q) ||
-            a.auditorName.toLowerCase().contains(q) ||
-            a.turbineModel.toLowerCase().contains(q) ||
-            a.state.toLowerCase().contains(q);
-        if (!matches) return false;
-      }
-      return true;
-    }).toList();
+    _refreshMemoized();
+    final pendingCount = _cachedPendingCount;
+    final correctionCount = _cachedCorrectionCount;
+    final approvedCount = _cachedApprovedCount;
+    final states = _cachedStates;
+    final sites = _cachedSites;
+    final models = _cachedModels;
+    final auditors = _cachedAuditors;
+    final filtered = _cachedFiltered;
 
     final hasActiveFilters = _selectedState != null ||
         _selectedSite != null ||
         _selectedModel != null ||
         _selectedAuditor != null ||
-        _searchQuery.trim().isNotEmpty;
+        _searchQuery.isNotEmpty;
 
     return Container(
       color: AppDesignTokens.canvas(context),
@@ -329,55 +391,61 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: _searchController,
-                  onChanged: (v) => setState(() => _searchQuery = v),
-                  decoration: InputDecoration(
-                    hintText: 'Search by site, turbine, model, or auditor',
-                    hintStyle: TextStyle(
-                      fontSize: 13,
-                      color: AppDesignTokens.mutedText(context),
-                    ),
-                    prefixIcon: Icon(
-                      Icons.search_rounded,
-                      size: 20,
-                      color: AppDesignTokens.brandColor(context),
-                    ),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 18),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: AppDesignTokens.cardSurface(context),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(
-                        color: AppDesignTokens.hairlineBorder(context),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (context, value, _) {
+                    return TextField(
+                      controller: _searchController,
+                      onChanged: _onSearchChanged,
+                      decoration: InputDecoration(
+                        hintText: 'Search by site, turbine, model, or auditor',
+                        hintStyle: TextStyle(
+                          fontSize: 13,
+                          color: AppDesignTokens.mutedText(context),
+                        ),
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 20,
+                          color: AppDesignTokens.brandColor(context),
+                        ),
+                        suffixIcon: value.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () {
+                                  _searchDebounce?.cancel();
+                                  _searchController.clear();
+                                  setState(() => _searchQuery = '');
+                                },
+                              )
+                            : null,
+                        filled: true,
+                        fillColor: AppDesignTokens.cardSurface(context),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(
+                            color: AppDesignTokens.hairlineBorder(context),
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(
+                            color: AppDesignTokens.hairlineBorder(context),
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(
+                            color: AppDesignTokens.brandColor(context),
+                            width: 1.5,
+                          ),
+                        ),
                       ),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(
-                        color: AppDesignTokens.hairlineBorder(context),
-                      ),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(
-                        color: AppDesignTokens.brandColor(context),
-                        width: 1.5,
-                      ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -474,13 +542,23 @@ class _ManagerReviewsTabState extends State<ManagerReviewsTab> {
           Expanded(
             child: filtered.isEmpty
                 ? ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      12,
+                      16,
+                      MediaQuery.paddingOf(context).bottom + 20,
+                    ),
                     children: const [
                       CleanEmptyState(title: 'No audits in this view'),
                     ],
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 108),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      4,
+                      16,
+                      MediaQuery.paddingOf(context).bottom + 20,
+                    ),
                     itemCount: filtered.length,
                     itemBuilder: (context, index) =>
                         _buildAuditCard(context, filtered[index]),

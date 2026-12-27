@@ -17,20 +17,22 @@ import '../../widgets/update_dialog.dart';
 import '../models/oms_nc_item.dart';
 import '../models/oms_user_profile.dart';
 import '../services/oms_nc_repository.dart';
-import '../widgets/oms_page_route.dart';
 import '../tabs/oms_dashboard_tab.dart';
 import '../tabs/oms_nc_queue_tab.dart';
 import '../tabs/oms_qms_tools_tab.dart';
 import '../tabs/oms_score_tab.dart';
+import '../widgets/oms_page_route.dart';
 import 'oms_nc_main_categories_screen.dart';
 
 /// Main OMS team shell for Site Engineer (L1) and Site Incharge (L2).
 /// Matches RIQMA-Pro's DashboardScreen AppBar & FlipkartBottomNavBar design.
 class OmsDashboardScreen extends StatefulWidget {
   final OmsUserProfile userProfile;
+  final Stream<OmsNcFeedSnapshot>? feedStreamOverride;
 
   const OmsDashboardScreen({
     required this.userProfile,
+    this.feedStreamOverride,
     super.key,
   });
 
@@ -40,6 +42,7 @@ class OmsDashboardScreen extends StatefulWidget {
 
 class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
   int _selectedIndex = 0;
+  final Set<int> _visitedTabIndices = <int>{0};
   OmsNcFeedSnapshot? _latestFeed;
   OmsQueueFilterRequest? _pendingFilterRequest;
   late Stream<OmsNcFeedSnapshot> _ncFeedStream;
@@ -47,16 +50,29 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
   @override
   void initState() {
     super.initState();
-    _ncFeedStream = OmsNcRepository.instance.watchNcFeed(widget.userProfile);
-    _checkForStartupUpdate();
+    _ncFeedStream = widget.feedStreamOverride ??
+        OmsNcRepository.instance.watchNcFeed(widget.userProfile);
+    if (widget.feedStreamOverride == null) {
+      _checkForStartupUpdate();
+    }
   }
 
   @override
   void didUpdateWidget(covariant OmsDashboardScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.userProfile.uid != widget.userProfile.uid ||
-        oldWidget.userProfile.assignedState != widget.userProfile.assignedState) {
-      _ncFeedStream = OmsNcRepository.instance.watchNcFeed(widget.userProfile);
+    final oldP = oldWidget.userProfile;
+    final newP = widget.userProfile;
+    final profileChanged = oldP.uid != newP.uid ||
+        oldP.role != newP.role ||
+        oldP.assignedState != newP.assignedState ||
+        oldP.assignedStateId != newP.assignedStateId ||
+        oldP.assignedSites.join(',') != newP.assignedSites.join(',') ||
+        oldP.assignedSiteIds.join(',') != newP.assignedSiteIds.join(',');
+    if (profileChanged ||
+        oldWidget.feedStreamOverride != widget.feedStreamOverride) {
+      _latestFeed = null;
+      _ncFeedStream = widget.feedStreamOverride ??
+          OmsNcRepository.instance.watchNcFeed(widget.userProfile);
     }
   }
 
@@ -77,6 +93,7 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
     if (index == _selectedIndex) return;
     setState(() {
       _selectedIndex = index;
+      _visitedTabIndices.add(index);
     });
   }
 
@@ -84,6 +101,7 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
     setState(() {
       _pendingFilterRequest = request;
       _selectedIndex = 1;
+      _visitedTabIndices.add(1);
     });
   }
 
@@ -227,93 +245,118 @@ class _OmsDashboardScreenState extends State<OmsDashboardScreen> {
             ),
           ],
         ),
-        body: _selectedIndex == 3
-            ? const OmsQmsToolsTab()
-            : StreamBuilder<OmsNcFeedSnapshot>(
-                stream: _ncFeedStream,
-                initialData: _latestFeed,
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          'Unable to load NC data: ${snapshot.error}',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    );
-                  }
-                  if (!snapshot.hasData) {
-                    if (_selectedIndex == 1) return AppSkeleton.list(context);
-                    if (_selectedIndex == 2) {
-                      return AppSkeleton.analytics(context);
-                    }
-                    return AppSkeleton.dashboard(context);
-                  }
+        body: StreamBuilder<OmsNcFeedSnapshot>(
+          stream: _ncFeedStream,
+          initialData: _latestFeed,
+          builder: (context, snapshot) {
+            if (snapshot.hasData) {
+              _latestFeed = snapshot.data;
+            }
+            final feed = _latestFeed;
 
-                  final feed = snapshot.data!;
-                  _latestFeed = feed;
-                  switch (_selectedIndex) {
-                    case 0:
-                      return OmsDashboardTab(
-                        userProfile: widget.userProfile,
-                        feed: feed,
-                        onNavigateToQueue: _navigateToQueue,
-                        onOpenTurbineNcs: _openTurbineNcs,
-                      );
-                    case 1:
-                      return OmsNcQueueTab(
-                        userProfile: widget.userProfile,
-                        feed: feed,
-                        pendingFilterRequest: _pendingFilterRequest,
-                        onFilterConsumed: () {
-                          if (_pendingFilterRequest != null) {
-                            setState(() => _pendingFilterRequest = null);
-                          }
-                        },
-                      );
-                    case 2:
-                      return OmsScoreTab(
-                        userProfile: widget.userProfile,
-                        feed: feed,
-                      );
-                    default:
-                      return const OmsQmsToolsTab();
-                  }
-                },
-              ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
-            child: FlipkartBottomNavBar(
-              showHomeIndicator: false,
-              currentIndex: _selectedIndex,
-              onTap: _onItemTapped,
-              items: [
-                const FlipkartNavItem(
-                  icon: Icons.dashboard_outlined,
-                  activeIcon: Icons.dashboard_rounded,
-                  label: 'Dashboard',
+            Widget buildFeedError() {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'Unable to load NC data: ${snapshot.error}',
+                    textAlign: TextAlign.center,
+                  ),
                 ),
-                FlipkartNavItem(
-                  icon: Icons.assignment_turned_in_outlined,
-                  activeIcon: Icons.assignment_turned_in_rounded,
-                  label: secondTabLabel,
+              );
+            }
+
+            return IndexedStack(
+              index: _selectedIndex,
+              children: [
+                TickerMode(
+                  enabled: _selectedIndex == 0,
+                  child: !_visitedTabIndices.contains(0)
+                      ? const SizedBox.shrink()
+                      : (snapshot.hasError && feed == null
+                          ? buildFeedError()
+                          : (feed == null
+                              ? AppSkeleton.dashboard(context)
+                              : OmsDashboardTab(
+                                  userProfile: widget.userProfile,
+                                  feed: feed,
+                                  onNavigateToQueue: _navigateToQueue,
+                                  onOpenTurbineNcs: _openTurbineNcs,
+                                ))),
                 ),
-                const FlipkartNavItem(
-                  icon: Icons.speed_outlined,
-                  activeIcon: Icons.speed_rounded,
-                  label: 'Score',
+                TickerMode(
+                  enabled: _selectedIndex == 1,
+                  child: !_visitedTabIndices.contains(1)
+                      ? const SizedBox.shrink()
+                      : (snapshot.hasError && feed == null
+                          ? buildFeedError()
+                          : (feed == null
+                              ? AppSkeleton.list(context)
+                              : OmsNcQueueTab(
+                                  userProfile: widget.userProfile,
+                                  feed: feed,
+                                  pendingFilterRequest: _pendingFilterRequest,
+                                  onFilterConsumed: () {
+                                    if (_pendingFilterRequest != null) {
+                                      setState(
+                                        () => _pendingFilterRequest = null,
+                                      );
+                                    }
+                                  },
+                                ))),
                 ),
-                const FlipkartNavItem(
-                  icon: Icons.handyman_outlined,
-                  activeIcon: Icons.handyman_rounded,
-                  label: 'QMS Tools',
+                TickerMode(
+                  enabled: _selectedIndex == 2,
+                  child: !_visitedTabIndices.contains(2)
+                      ? const SizedBox.shrink()
+                      : (snapshot.hasError && feed == null
+                          ? buildFeedError()
+                          : (feed == null
+                              ? AppSkeleton.analytics(context)
+                              : OmsScoreTab(
+                                  userProfile: widget.userProfile,
+                                  feed: feed,
+                                ))),
+                ),
+                TickerMode(
+                  enabled: _selectedIndex == 3,
+                  child: _visitedTabIndices.contains(3)
+                      ? const OmsQmsToolsTab()
+                      : const SizedBox.shrink(),
                 ),
               ],
-            ),
+            );
+          },
+        ),
+        bottomNavigationBar: FloatingNavDock(
+          canvasColor:
+              isDark ? const Color(0xFF121212) : const Color(0xFFF5F7FA),
+          child: FlipkartBottomNavBar(
+            showHomeIndicator: false,
+            currentIndex: _selectedIndex,
+            onTap: _onItemTapped,
+            items: [
+              const FlipkartNavItem(
+                icon: Icons.dashboard_outlined,
+                activeIcon: Icons.dashboard_rounded,
+                label: 'Dashboard',
+              ),
+              FlipkartNavItem(
+                icon: Icons.assignment_turned_in_outlined,
+                activeIcon: Icons.assignment_turned_in_rounded,
+                label: secondTabLabel,
+              ),
+              const FlipkartNavItem(
+                icon: Icons.speed_outlined,
+                activeIcon: Icons.speed_rounded,
+                label: 'Score',
+              ),
+              const FlipkartNavItem(
+                icon: Icons.handyman_outlined,
+                activeIcon: Icons.handyman_rounded,
+                label: 'QMS Tools',
+              ),
+            ],
           ),
         ),
       ),

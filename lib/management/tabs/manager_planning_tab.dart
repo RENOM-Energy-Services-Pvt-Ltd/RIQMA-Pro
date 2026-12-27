@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -41,6 +43,7 @@ class ManagerPlanningTab extends StatefulWidget {
 
 class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
   String _searchQuery = '';
   String? _selectedState;
   String? _selectedSite;
@@ -50,8 +53,128 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
   final Set<String> _selectedIds = <String>{};
   bool _isActionBusy = false;
 
+  List<PlanItem>? _lastPlans;
+  int? _lastSegment;
+  String? _lastSearch;
+  String? _lastState;
+  String? _lastSite;
+  String? _lastModel;
+  List<PlanItem> _cachedPendingPlans = const [];
+  int _cachedApprovedCount = 0;
+  int _cachedCompletedCount = 0;
+  int _cachedRejectedCount = 0;
+  List<String> _cachedStates = const [];
+  List<String> _cachedSites = const [];
+  List<String> _cachedModels = const [];
+  List<PlanItem> _cachedFiltered = const [];
+
+  void _onSearchChanged(String raw) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      final q = raw.trim().toLowerCase();
+      if (q != _searchQuery) {
+        setState(() => _searchQuery = q);
+      }
+    });
+  }
+
+  void _refreshMemoized() {
+    final plansChanged = !identical(_lastPlans, widget.plans);
+    if (!plansChanged &&
+        _lastSegment == widget.selectedSegment &&
+        _lastSearch == _searchQuery &&
+        _lastState == _selectedState &&
+        _lastSite == _selectedSite &&
+        _lastModel == _selectedModel) {
+      return;
+    }
+
+    if (plansChanged) {
+      final pending = <PlanItem>[];
+      var approved = 0;
+      var completed = 0;
+      var rejected = 0;
+      final stateSet = <String>{};
+      for (final p in widget.plans) {
+        switch (p.bucket) {
+          case PlanStatusBucket.pending:
+            pending.add(p);
+            break;
+          case PlanStatusBucket.approved:
+            approved++;
+            break;
+          case PlanStatusBucket.completed:
+            completed++;
+            break;
+          case PlanStatusBucket.rejected:
+            rejected++;
+            break;
+        }
+        if (p.state.isNotEmpty) stateSet.add(p.state);
+      }
+      _cachedPendingPlans = pending;
+      _cachedApprovedCount = approved;
+      _cachedCompletedCount = completed;
+      _cachedRejectedCount = rejected;
+      _cachedStates = stateSet.toList()..sort();
+    }
+
+    final siteSet = <String>{};
+    final modelSet = <String>{};
+    final filtered = <PlanItem>[];
+    for (final p in widget.plans) {
+      final matchesStateOption = _selectedState == null || p.state == _selectedState;
+      if (matchesStateOption && p.siteName.isNotEmpty) {
+        siteSet.add(p.siteName);
+      }
+      final matchesSiteOption = _selectedSite == null || p.siteName == _selectedSite;
+      if (matchesStateOption && matchesSiteOption && p.turbineModel.isNotEmpty) {
+        modelSet.add(p.turbineModel);
+      }
+
+      switch (widget.selectedSegment) {
+        case 0:
+          if (p.bucket != PlanStatusBucket.pending) continue;
+          break;
+        case 1:
+          if (p.bucket != PlanStatusBucket.approved) continue;
+          break;
+        case 2:
+          if (p.bucket != PlanStatusBucket.completed) continue;
+          break;
+        case 3:
+          if (p.bucket != PlanStatusBucket.rejected) continue;
+          break;
+      }
+      if (!matchesStateOption) continue;
+      if (!matchesSiteOption) continue;
+      if (_selectedModel != null && p.turbineModel != _selectedModel) continue;
+
+      if (_searchQuery.isNotEmpty) {
+        final matches = p.siteName.toLowerCase().contains(_searchQuery) ||
+            p.turbineModel.toLowerCase().contains(_searchQuery) ||
+            p.state.toLowerCase().contains(_searchQuery) ||
+            p.auditorDisplay.toLowerCase().contains(_searchQuery);
+        if (!matches) continue;
+      }
+      filtered.add(p);
+    }
+
+    _cachedSites = siteSet.toList()..sort();
+    _cachedModels = modelSet.toList()..sort();
+    _cachedFiltered = filtered;
+    _lastPlans = widget.plans;
+    _lastSegment = widget.selectedSegment;
+    _lastSearch = _searchQuery;
+    _lastState = _selectedState;
+    _lastSite = _selectedSite;
+    _lastModel = _selectedModel;
+  }
+
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -62,110 +185,30 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
       return AppSkeleton.list(context);
     }
 
-    final pendingPlans = widget.plans
-        .where((p) => p.bucket == PlanStatusBucket.pending)
-        .toList();
-    final approvedCount = widget.plans
-        .where((p) => p.bucket == PlanStatusBucket.approved)
-        .length;
-    final completedCount = widget.plans
-        .where((p) => p.bucket == PlanStatusBucket.completed)
-        .length;
-    final rejectedCount = widget.plans
-        .where((p) => p.bucket == PlanStatusBucket.rejected)
-        .length;
-
-    final states = widget.plans
-        .map((p) => p.state)
-        .where((s) => s.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-    final sites = widget.plans
-        .where((p) => _selectedState == null || p.state == _selectedState)
-        .map((p) => p.siteName)
-        .where((s) => s.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-    final models = widget.plans
-        .where((p) =>
-            (_selectedState == null || p.state == _selectedState) &&
-            (_selectedSite == null || p.siteName == _selectedSite))
-        .map((p) => p.turbineModel)
-        .where((s) => s.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-
-    final filtered = widget.plans.where((p) {
-      switch (widget.selectedSegment) {
-        case 0:
-          if (p.bucket != PlanStatusBucket.pending) return false;
-          break;
-        case 1:
-          if (p.bucket != PlanStatusBucket.approved) return false;
-          break;
-        case 2:
-          if (p.bucket != PlanStatusBucket.completed) return false;
-          break;
-        case 3:
-          if (p.bucket != PlanStatusBucket.rejected) return false;
-          break;
-        default:
-          break;
-      }
-
-      if (_selectedState != null && p.state != _selectedState) return false;
-      if (_selectedSite != null && p.siteName != _selectedSite) return false;
-      if (_selectedModel != null && p.turbineModel != _selectedModel) {
-        return false;
-      }
-
-      final q = _searchQuery.trim().toLowerCase();
-      if (q.isNotEmpty) {
-        final matches = p.siteName.toLowerCase().contains(q) ||
-            p.turbineModel.toLowerCase().contains(q) ||
-            p.state.toLowerCase().contains(q) ||
-            p.auditorDisplay.toLowerCase().contains(q);
-        if (!matches) return false;
-      }
-      return true;
-    }).toList();
+    _refreshMemoized();
+    final pendingPlans = _cachedPendingPlans;
+    final approvedCount = _cachedApprovedCount;
+    final completedCount = _cachedCompletedCount;
+    final rejectedCount = _cachedRejectedCount;
+    final states = _cachedStates;
+    final sites = _cachedSites;
+    final models = _cachedModels;
+    final filtered = _cachedFiltered;
 
     final hasActiveFilters = _selectedState != null ||
         _selectedSite != null ||
         _selectedModel != null ||
-        _searchQuery.trim().isNotEmpty;
+        _searchQuery.isNotEmpty;
 
     final isPendingTab = widget.selectedSegment == 0;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
-    return Scaffold(
-      backgroundColor: AppDesignTokens.canvas(context),
-      floatingActionButton: (_batchMode && _selectedIds.isNotEmpty)
-          ? null
-          : Padding(
-              padding: const EdgeInsets.only(bottom: 76),
-              child: FloatingActionButton(
-                heroTag: 'mgmt_add_plan_fab',
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => AddPlanningScreen(
-                        assignedState: widget.session.assignedState,
-                        autoApprove: true,
-                      ),
-                    ),
-                  );
-                },
-                backgroundColor: AppDesignTokens.primaryTeal,
-                foregroundColor: Colors.white,
-                child: const Icon(Icons.add_rounded),
-              ),
-            ),
-      body: Column(
+    return ColoredBox(
+      color: AppDesignTokens.canvas(context),
+      child: Stack(
         children: [
+          Column(
+            children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
             child: Column(
@@ -195,35 +238,39 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: _searchController,
-                  onChanged: (v) => setState(() => _searchQuery = v),
-                  decoration: InputDecoration(
-                    hintText: 'Search by site, WTG model, state, or auditor',
-                    hintStyle: TextStyle(
-                      fontSize: 13,
-                      color: AppDesignTokens.mutedText(context),
-                    ),
-                    prefixIcon: Icon(
-                      Icons.search_rounded,
-                      size: 20,
-                      color: AppDesignTokens.brandColor(context),
-                    ),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 18),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: AppDesignTokens.cardSurface(context),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (context, value, _) {
+                    return TextField(
+                      controller: _searchController,
+                      onChanged: _onSearchChanged,
+                      decoration: InputDecoration(
+                        hintText: 'Search by site, WTG model, state, or auditor',
+                        hintStyle: TextStyle(
+                          fontSize: 13,
+                          color: AppDesignTokens.mutedText(context),
+                        ),
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 20,
+                          color: AppDesignTokens.brandColor(context),
+                        ),
+                        suffixIcon: value.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () {
+                                  _searchDebounce?.cancel();
+                                  _searchController.clear();
+                                  setState(() => _searchQuery = '');
+                                },
+                              )
+                            : null,
+                        filled: true,
+                        fillColor: AppDesignTokens.cardSurface(context),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: BorderSide(
@@ -236,14 +283,16 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
                         color: AppDesignTokens.hairlineBorder(context),
                       ),
                     ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(
-                        color: AppDesignTokens.brandColor(context),
-                        width: 1.5,
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(
+                            color: AppDesignTokens.brandColor(context),
+                            width: 1.5,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -257,6 +306,7 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
                   CleanFilterChip(
                     label: 'Reset Filters',
                     onTap: () {
+                      _searchDebounce?.cancel();
                       _searchController.clear();
                       setState(() {
                         _searchQuery = '';
@@ -364,7 +414,7 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
           Expanded(
             child: filtered.isEmpty
                 ? ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset + 88),
                     children: const [
                       CleanEmptyState(title: 'No plans found'),
                     ],
@@ -374,7 +424,9 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
                       16,
                       4,
                       16,
-                      (_batchMode && _selectedIds.isNotEmpty) ? 148 : 108,
+                      (_batchMode && _selectedIds.isNotEmpty)
+                          ? bottomInset + 136
+                          : bottomInset + 88,
                     ),
                     itemCount: filtered.length,
                     itemBuilder: (context, index) =>
@@ -383,7 +435,7 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
           ),
           if (_batchMode && _selectedIds.isNotEmpty)
             Container(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 92),
+              padding: EdgeInsets.fromLTRB(16, 10, 16, bottomInset + 12),
               decoration: BoxDecoration(
                 color: AppDesignTokens.cardSurface(context),
                 border: Border(
@@ -415,6 +467,30 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
                     ),
                   ),
                 ),
+              ),
+            ),
+            ],
+          ),
+          if (!(_batchMode && _selectedIds.isNotEmpty))
+            Positioned(
+              right: 16,
+              bottom: bottomInset + 16,
+              child: FloatingActionButton(
+                heroTag: 'mgmt_add_plan_fab',
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => AddPlanningScreen(
+                        assignedState: widget.session.assignedState,
+                        autoApprove: true,
+                      ),
+                    ),
+                  );
+                },
+                backgroundColor: AppDesignTokens.primaryTeal,
+                foregroundColor: Colors.white,
+                child: const Icon(Icons.add_rounded),
               ),
             ),
         ],
@@ -699,14 +775,16 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
       builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                16,
-                16,
-                MediaQuery.of(ctx).viewInsets.bottom + 16,
-              ),
-              child: Column(
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  16,
+                  16,
+                  MediaQuery.viewInsetsOf(ctx).bottom + 16,
+                ),
+                child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -768,6 +846,7 @@ class _ManagerPlanningTabState extends State<ManagerPlanningTab> {
                     ),
                   ),
                 ],
+                ),
               ),
             );
           },

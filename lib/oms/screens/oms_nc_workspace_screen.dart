@@ -299,12 +299,6 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
           ],
         ),
         bottomNavigationBar: Container(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            14,
-            18,
-            16 + MediaQuery.of(context).padding.bottom,
-          ),
           decoration: BoxDecoration(
             color: Theme.of(context).cardColor,
             boxShadow: [
@@ -317,7 +311,11 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
               ),
             ],
           ),
-          child: Row(
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+              child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               if (_currentPage > 0)
@@ -401,6 +399,8 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
                 ),
               ),
             ],
+              ),
+            ),
           ),
         ),
       ),
@@ -1012,6 +1012,8 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
                         width: 56,
                         height: 56,
                         fit: BoxFit.cover,
+                        cacheWidth: 200,
+                        filterQuality: FilterQuality.low,
                         errorBuilder: (_, _, _) => Container(
                           width: 56,
                           height: 56,
@@ -1028,6 +1030,8 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
                         width: 56,
                         height: 56,
                         fit: BoxFit.cover,
+                        cacheWidth: 200,
+                        filterQuality: FilterQuality.low,
                         errorBuilder: (_, _, _) => Container(
                           width: 56,
                           height: 56,
@@ -1109,12 +1113,16 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
                                     width: 62,
                                     height: 62,
                                     fit: BoxFit.cover,
+                                    cacheWidth: 200,
+                                    filterQuality: FilterQuality.low,
                                   )
                                 : Image.file(
                                     File(path),
                                     width: 62,
                                     height: 62,
                                     fit: BoxFit.cover,
+                                    cacheWidth: 200,
+                                    filterQuality: FilterQuality.low,
                                   ),
                           ),
                         ),

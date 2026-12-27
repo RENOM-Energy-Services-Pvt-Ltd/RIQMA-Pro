@@ -345,7 +345,6 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
 
       // ── Confirm & Submit FAB ──
       bottomNavigationBar: Container(
-        padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: Colors.white,
           boxShadow: [
@@ -357,45 +356,49 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
           ],
         ),
         child: SafeArea(
-          child: SizedBox(
-            width: double.infinity,
-            height: 56,
-            child: ElevatedButton.icon(
-              onPressed: (pendingCount > 0 || _isSubmitTriggered)
-                ? null
-                : () async {
-                    setState(() => _isSubmitTriggered = true);
-                    var confirmed = false;
-                    // Check network stability before popping screen and submitting
-                    await NetworkStabilityDialog.show(
-                      context: context,
-                      onStabilityConfirmed: () {
-                        confirmed = true;
-                        // Pop this review screen, then trigger submit in parent
-                        Navigator.of(context).pop();
-                        onConfirmSubmit();
-                      },
-                    );
-                    if (!confirmed && mounted) {
-                      setState(() => _isSubmitTriggered = false);
-                    }
-                  },
-              icon: Icon(
-                pendingCount > 0 ? Icons.lock_outline_rounded : Icons.check_circle_outline, 
-                size: 22
-              ),
-              label: Text(
-                pendingCount > 0 
-                  ? 'PENDING TASKS: $pendingCount (Complete All)' 
-                  : 'Confirm & Submit Audit',
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Outfit'),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: pendingCount > 0 ? Colors.grey.shade300 : const Color(0xFF00897B),
-                foregroundColor: Colors.white,
-                elevation: pendingCount > 0 ? 0 : 4,
-                shadowColor: const Color(0xFF00897B).withValues(alpha: 0.4),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SizedBox(
+              width: double.infinity,
+              height: 56,
+              child: ElevatedButton.icon(
+                onPressed: (pendingCount > 0 || _isSubmitTriggered)
+                  ? null
+                  : () async {
+                      setState(() => _isSubmitTriggered = true);
+                      var confirmed = false;
+                      // Check network stability before popping screen and submitting
+                      await NetworkStabilityDialog.show(
+                        context: context,
+                        onStabilityConfirmed: () {
+                          confirmed = true;
+                          // Pop this review screen, then trigger submit in parent
+                          Navigator.of(context).pop();
+                          onConfirmSubmit();
+                        },
+                      );
+                      if (!confirmed && mounted) {
+                        setState(() => _isSubmitTriggered = false);
+                      }
+                    },
+                icon: Icon(
+                  pendingCount > 0 ? Icons.lock_outline_rounded : Icons.check_circle_outline, 
+                  size: 22
+                ),
+                label: Text(
+                  pendingCount > 0 
+                    ? 'PENDING TASKS: $pendingCount (Complete All)' 
+                    : 'Confirm & Submit Audit',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Outfit'),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: pendingCount > 0 ? Colors.grey.shade300 : const Color(0xFF00897B),
+                  foregroundColor: Colors.white,
+                  elevation: pendingCount > 0 ? 0 : 4,
+                  shadowColor: const Color(0xFF00897B).withValues(alpha: 0.4),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                ),
               ),
             ),
           ),
@@ -617,13 +620,20 @@ class _AuditorSelfReviewScreenState extends State<AuditorSelfReviewScreen> {
   }
 
   Widget _buildPhotoWidget(String path) {
-    if (path.startsWith('http')) {
-      return Image.network(path, fit: BoxFit.cover);
+    if (path.startsWith('http') || kIsWeb) {
+      return Image.network(
+        path,
+        fit: BoxFit.cover,
+        cacheWidth: 240,
+        filterQuality: FilterQuality.low,
+      );
     }
-    if (kIsWeb) {
-      return Image.network(path, fit: BoxFit.cover);
-    }
-    return Image.file(File(path), fit: BoxFit.cover);
+    return Image.file(
+      File(path),
+      fit: BoxFit.cover,
+      cacheWidth: 240,
+      filterQuality: FilterQuality.low,
+    );
   }
 
   Color _getSeverityColor(String severity) {

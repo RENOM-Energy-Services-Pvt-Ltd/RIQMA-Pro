@@ -136,7 +136,12 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
     return Container(
       color: AppDesignTokens.canvas(context),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 108),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          14,
+          16,
+          MediaQuery.paddingOf(context).bottom + 20,
+        ),
         children: [
           const CleanSectionHeader(title: 'Quality Analytics'),
           const SizedBox(height: 10),

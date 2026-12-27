@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/audit_nc_id_service.dart';
+import '../../widgets/renom_loading_indicator.dart';
 import '../models/oms_nc_item.dart';
 import '../models/oms_user_profile.dart';
 import '../services/oms_nc_repository.dart';
@@ -10,7 +11,7 @@ import '../widgets/oms_page_route.dart';
 import 'oms_nc_workspace_screen.dart';
 
 /// Sub Category 2-column grid for a turbine + main category (mirrors Auditor UI).
-class OmsNcSubCategoriesScreen extends StatelessWidget {
+class OmsNcSubCategoriesScreen extends StatefulWidget {
   final OmsUserProfile userProfile;
   final String site;
   final String turbine;
@@ -28,12 +29,45 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
     super.key,
   });
 
+  @override
+  State<OmsNcSubCategoriesScreen> createState() =>
+      _OmsNcSubCategoriesScreenState();
+}
+
+class _OmsNcSubCategoriesScreenState extends State<OmsNcSubCategoriesScreen> {
+  late Stream<OmsNcFeedSnapshot> _feedStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _feedStream = OmsNcRepository.instance.watchNcFeed(widget.userProfile);
+  }
+
+  @override
+  void didUpdateWidget(covariant OmsNcSubCategoriesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldP = oldWidget.userProfile;
+    final newP = widget.userProfile;
+    if (oldP.uid != newP.uid ||
+        oldP.role != newP.role ||
+        oldP.assignedState != newP.assignedState ||
+        oldP.assignedStateId != newP.assignedStateId ||
+        oldP.assignedSites.join(',') != newP.assignedSites.join(',') ||
+        oldP.assignedSiteIds.join(',') != newP.assignedSiteIds.join(',')) {
+      _feedStream = OmsNcRepository.instance.watchNcFeed(widget.userProfile);
+    }
+  }
+
   List<OmsNcItem> _scopeItems(List<OmsNcItem> all) {
     return all.where((item) {
-      if (item.site != site || item.turbine != turbine) return false;
+      if (item.site != widget.site || item.turbine != widget.turbine) {
+        return false;
+      }
       final cat = item.mainCategory.isNotEmpty ? item.mainCategory : 'General';
-      if (cat != mainCategory) return false;
-      if (itemPredicate != null && !itemPredicate!(item)) return false;
+      if (cat != widget.mainCategory) return false;
+      if (widget.itemPredicate != null && !widget.itemPredicate!(item)) {
+        return false;
+      }
       return true;
     }).toList()
       ..sort(
@@ -75,7 +109,7 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  mainCategory,
+                  widget.mainCategory,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 15,
@@ -85,7 +119,7 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '$site | $turbine',
+                  '${widget.site} | ${widget.turbine}',
                   style: const TextStyle(
                     color: Colors.white70,
                     fontSize: 11,
@@ -99,7 +133,7 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
         ),
       ),
       body: StreamBuilder<OmsNcFeedSnapshot>(
-        stream: OmsNcRepository.instance.watchNcFeed(userProfile),
+        stream: _feedStream,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return const Center(
@@ -108,15 +142,15 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
               ),
             );
           }
-          if (!snapshot.hasData && initialItems.isEmpty) {
+          if (!snapshot.hasData && widget.initialItems.isEmpty) {
             return const Center(
-              child: CircularProgressIndicator(color: Color(0xFF00897B)),
+              child: RenomLoadingIndicator(size: 42),
             );
           }
 
           final scoped = snapshot.hasData
               ? _scopeItems(snapshot.data!.items)
-              : initialItems;
+              : widget.initialItems;
 
           if (scoped.isEmpty) {
             return Center(
@@ -148,7 +182,7 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
           for (final item in scoped) {
             final sub = item.subCategory.isNotEmpty
                 ? item.subCategory
-                : mainCategory;
+                : widget.mainCategory;
             groups.putIfAbsent(sub, () => []).add(item);
           }
 
@@ -156,7 +190,12 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
             ..sort((a, b) => a.key.compareTo(b.key));
 
           return GridView.builder(
-            padding: const EdgeInsets.all(16.0),
+            padding: EdgeInsets.fromLTRB(
+              16.0,
+              16.0,
+              16.0,
+              16.0 + MediaQuery.paddingOf(context).bottom,
+            ),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
               crossAxisSpacing: 16,
@@ -167,13 +206,11 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
             itemBuilder: (context, index) {
               final subName = entries[index].key;
               final list = entries[index].value;
-              final closedCount =
-                  list.where((i) => i.stage.isClosed).length;
+              final closedCount = list.where((i) => i.stage.isClosed).length;
               final cfCount = list.where((i) => i.severity == 'CF').length;
               final mcfCount = list.where((i) => i.severity == 'MCF').length;
               final aobsCount = list.where((i) => i.severity == 'Aobs').length;
-              final hasOpen =
-                  list.any((i) => i.stage.canEngineerAct);
+              final hasOpen = list.any((i) => i.stage.canEngineerAct);
 
               return OmsCategoryCard(
                 title: subName,
@@ -188,8 +225,8 @@ class OmsNcSubCategoriesScreen extends StatelessWidget {
                     OmsPageRoute<void>(
                       builder: (_) => OmsNcWorkspaceScreen(
                         items: list,
-                        userProfile: userProfile,
-                        titleOverride: '$site | $turbine',
+                        userProfile: widget.userProfile,
+                        titleOverride: '${widget.site} | ${widget.turbine}',
                       ),
                     ),
                   );

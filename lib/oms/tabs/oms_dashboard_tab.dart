@@ -40,266 +40,432 @@ class OmsDashboardTab extends StatefulWidget {
   State<OmsDashboardTab> createState() => _OmsDashboardTabState();
 }
 
+class _OmsDashboardStats {
+  final List<String> availableSites;
+  final String selectedSite;
+  final int totalNcs;
+  final int openEngineerCount;
+  final int reworkEngineerCount;
+  final int inchargePendingCount;
+  final int inReviewCount;
+  final int closedCount;
+  final int closureRate;
+  final int totalOpen;
+  final int cfOpen;
+  final int mcfOpen;
+  final int aobsOpen;
+  final int age0to7;
+  final int age8to15;
+  final int age16to30;
+  final int age30Plus;
+  final List<_TurbineGroup> turbineGroups;
+  final List<_EngineerWorkload> engineerWorkload;
+
+  const _OmsDashboardStats({
+    required this.availableSites,
+    required this.selectedSite,
+    required this.totalNcs,
+    required this.openEngineerCount,
+    required this.reworkEngineerCount,
+    required this.inchargePendingCount,
+    required this.inReviewCount,
+    required this.closedCount,
+    required this.closureRate,
+    required this.totalOpen,
+    required this.cfOpen,
+    required this.mcfOpen,
+    required this.aobsOpen,
+    required this.age0to7,
+    required this.age8to15,
+    required this.age16to30,
+    required this.age30Plus,
+    required this.turbineGroups,
+    required this.engineerWorkload,
+  });
+}
+
 class _OmsDashboardTabState extends State<OmsDashboardTab> {
   String _selectedSite = 'All Sites';
+  OmsNcFeedSnapshot? _lastFeed;
+  String? _lastSelectedSite;
+  late _OmsDashboardStats _stats;
 
-  @override
-  Widget build(BuildContext context) {
+  void _refreshStatsIfNeeded() {
+    if (identical(_lastFeed, widget.feed) &&
+        _lastSelectedSite == _selectedSite) {
+      return;
+    }
+
     final items = widget.feed.items;
     final availableSites = _collectSites(items);
     if (_selectedSite != 'All Sites' && !availableSites.contains(_selectedSite)) {
       _selectedSite = 'All Sites';
     }
 
-    final scopedItems = _selectedSite == 'All Sites'
-        ? items
-        : items.where((i) => i.site == _selectedSite).toList();
+    final filterAll = _selectedSite == 'All Sites';
+    var totalNcs = 0;
+    var openEngineerCount = 0;
+    var reworkEngineerCount = 0;
+    var inchargePendingCount = 0;
+    var auditorPendingCount = 0;
+    var managerPendingCount = 0;
+    var closedCount = 0;
+    var totalOpen = 0;
+    var cfOpen = 0;
+    var mcfOpen = 0;
+    var aobsOpen = 0;
+    var age0to7 = 0;
+    var age8to15 = 0;
+    var age16to30 = 0;
+    var age30Plus = 0;
 
-    final totalNcs = scopedItems.length;
-    final openEngineerCount =
-        scopedItems.where((i) => i.stage.canEngineerAct).length;
-    final reworkEngineerCount =
-        scopedItems.where((i) => i.stage == NcWorkflowStage.reworkEngineer).length;
-    final inchargePendingCount =
-        scopedItems.where((i) => i.stage.canInchargeAct).length;
-    final auditorPendingCount =
-        scopedItems.where((i) => i.stage.canAuditorAct).length;
-    final managerPendingCount =
-        scopedItems.where((i) => i.stage.canManagerAct).length;
+    final turbineMap = <String, List<OmsNcItem>>{};
+    final turbineClosedMap = <String, int>{};
+    final workloadMap = <String, _EngineerWorkload>{};
+
+    for (final item in items) {
+      if (!filterAll && item.site != _selectedSite) continue;
+      totalNcs++;
+
+      final stage = item.stage;
+      if (stage.canEngineerAct) openEngineerCount++;
+      if (stage == NcWorkflowStage.reworkEngineer) reworkEngineerCount++;
+      if (stage.canInchargeAct) inchargePendingCount++;
+      if (stage.canAuditorAct) auditorPendingCount++;
+      if (stage.canManagerAct) managerPendingCount++;
+
+      final isClosed = stage.isClosed;
+      if (isClosed) {
+        closedCount++;
+      } else {
+        totalOpen++;
+        switch (item.severity) {
+          case 'CF':
+            cfOpen++;
+            break;
+          case 'MCF':
+            mcfOpen++;
+            break;
+          case 'Aobs':
+            aobsOpen++;
+            break;
+        }
+        final days = item.daysOpen;
+        if (days <= 7) {
+          age0to7++;
+        } else if (days <= 15) {
+          age8to15++;
+        } else if (days <= 30) {
+          age16to30++;
+        } else {
+          age30Plus++;
+        }
+      }
+
+      final tKey = '${item.site}__${item.turbine}';
+      turbineMap.putIfAbsent(tKey, () => []).add(item);
+      if (isClosed) {
+        turbineClosedMap[tKey] = (turbineClosedMap[tKey] ?? 0) + 1;
+      }
+
+      final engName = item.assignedEngineerName.isNotEmpty
+          ? item.assignedEngineerName
+          : item.engineerSubmittedBy;
+      if (engName.isNotEmpty) {
+        final existing =
+            workloadMap.putIfAbsent(engName, () => _EngineerWorkload(name: engName));
+        if (isClosed) {
+          existing.closedCount++;
+        } else {
+          existing.openCount++;
+        }
+      }
+    }
+
+    final turbineGroups = turbineMap.entries.map((entry) {
+      final list = entry.value;
+      return _TurbineGroup(
+        site: list.first.site,
+        turbine: list.first.turbine,
+        items: list,
+        total: list.length,
+        closed: turbineClosedMap[entry.key] ?? 0,
+      );
+    }).toList()
+      ..sort((a, b) => (b.total - b.closed).compareTo(a.total - a.closed));
+
+    final engineerWorkload = workloadMap.values.toList()
+      ..sort((a, b) => b.openCount.compareTo(a.openCount));
+
     final inReviewCount =
         inchargePendingCount + auditorPendingCount + managerPendingCount;
-    final closedCount = scopedItems.where((i) => i.stage.isClosed).length;
     final closureRate =
         totalNcs > 0 ? ((closedCount / totalNcs) * 100).round() : 100;
 
-    final openItems = scopedItems.where((i) => !i.stage.isClosed).toList();
-    final cfOpen = openItems.where((i) => i.severity == 'CF').length;
-    final mcfOpen = openItems.where((i) => i.severity == 'MCF').length;
-    final aobsOpen = openItems.where((i) => i.severity == 'Aobs').length;
+    _stats = _OmsDashboardStats(
+      availableSites: availableSites,
+      selectedSite: _selectedSite,
+      totalNcs: totalNcs,
+      openEngineerCount: openEngineerCount,
+      reworkEngineerCount: reworkEngineerCount,
+      inchargePendingCount: inchargePendingCount,
+      inReviewCount: inReviewCount,
+      closedCount: closedCount,
+      closureRate: closureRate,
+      totalOpen: totalOpen,
+      cfOpen: cfOpen,
+      mcfOpen: mcfOpen,
+      aobsOpen: aobsOpen,
+      age0to7: age0to7,
+      age8to15: age8to15,
+      age16to30: age16to30,
+      age30Plus: age30Plus,
+      turbineGroups: turbineGroups,
+      engineerWorkload: engineerWorkload,
+    );
+    _lastFeed = widget.feed;
+    _lastSelectedSite = _selectedSite;
+  }
 
-    final age0to7 = openItems.where((i) => i.daysOpen <= 7).length;
-    final age8to15 =
-        openItems.where((i) => i.daysOpen >= 8 && i.daysOpen <= 15).length;
-    final age16to30 =
-        openItems.where((i) => i.daysOpen >= 16 && i.daysOpen <= 30).length;
-    final age30Plus = openItems.where((i) => i.daysOpen > 30).length;
+  @override
+  Widget build(BuildContext context) {
+    _refreshStatsIfNeeded();
+    final stats = _stats;
+    final availableSites = stats.availableSites;
+    final turbineGroups = stats.turbineGroups;
+    final engineerWorkload = stats.engineerWorkload;
 
-    final turbineGroups = _groupByTurbine(scopedItems);
-    final engineerWorkload = _groupEngineerWorkload(scopedItems);
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Header Row
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Site: ${widget.userProfile.scopeSummary}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    _buildFyBadge(),
+                  ],
+                ),
+                if (availableSites.length > 2) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: _buildSiteDropdown(availableSites),
+                  ),
+                ],
+                const SizedBox(height: 16),
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header Row
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Text(
-                  'Site: ${widget.userProfile.scopeSummary}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 20,
+                // Role Priority Banner
+                if (widget.userProfile.isSiteIncharge &&
+                    stats.inchargePendingCount > 0) ...[
+                  _buildPriorityBanner(
+                    context: context,
+                    title:
+                        '${stats.inchargePendingCount} Closures Awaiting Your Review',
+                    subtitle:
+                        'Verify engineer actions and forward approved closures to Auditor.',
+                    buttonLabel: 'Review Now',
+                    color: const Color(0xFF0284C7),
+                    onTap: () => widget.onNavigateToQueue(
+                      const OmsQueueFilterRequest(initialSegmentIndex: 0),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                if (widget.userProfile.isSiteEngineer &&
+                    stats.reworkEngineerCount > 0) ...[
+                  _buildPriorityBanner(
+                    context: context,
+                    title:
+                        '${stats.reworkEngineerCount} Returned NCs Need Rework',
+                    subtitle:
+                        'Review remarks from reviewer and resubmit updated proof photos.',
+                    buttonLabel: 'Fix Now',
+                    color: const Color(0xFFD97706),
+                    onTap: () => widget.onNavigateToQueue(
+                      const OmsQueueFilterRequest(
+                        initialSegmentIndex: 0,
+                        stageFilter: NcWorkflowStage.reworkEngineer,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+
+                // 2x2 KPI Summary Grid (without expensive IntrinsicHeight layout pass)
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildMetricCard(
+                        context: context,
+                        title: 'Open NCs',
+                        value: '${stats.openEngineerCount}',
+                        subtitle: stats.reworkEngineerCount > 0
+                            ? '${stats.reworkEngineerCount} rework'
+                            : 'Action pending',
+                        accentColor: const Color(0xFFEF4444),
+                        onTap: () => widget.onNavigateToQueue(
+                          OmsQueueFilterRequest(
+                            initialSegmentIndex:
+                                widget.userProfile.isSiteIncharge ? 1 : 0,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _buildMetricCard(
+                        context: context,
+                        title: 'In Review',
+                        value: '${stats.inReviewCount}',
+                        subtitle: 'Awaiting approval',
+                        accentColor: const Color(0xFFF59E0B),
+                        onTap: () => widget.onNavigateToQueue(
+                          OmsQueueFilterRequest(
+                            initialSegmentIndex:
+                                widget.userProfile.isSiteIncharge ? 0 : 1,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildMetricCard(
+                        context: context,
+                        title: 'Closed (Approved)',
+                        value: '${stats.closedCount}',
+                        subtitle: 'Of ${stats.totalNcs} total NCs',
+                        accentColor: const Color(0xFF10B981),
+                        onTap: () => widget.onNavigateToQueue(
+                          const OmsQueueFilterRequest(initialSegmentIndex: 2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _buildMetricCard(
+                        context: context,
+                        title: 'Closure Rate',
+                        value: '${stats.closureRate}%',
+                        subtitle: 'Of ${stats.totalNcs} total NCs',
+                        accentColor: const Color(0xFF6366F1),
+                        onTap: () => widget.onNavigateToQueue(
+                          const OmsQueueFilterRequest(initialSegmentIndex: 2),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 22),
+
+                // Severity & Aging Card
+                const Text(
+                  'Open NC Severity & Aging',
+                  style: TextStyle(
+                    fontSize: 17,
                     fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
+                    letterSpacing: -0.2,
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              _buildFyBadge(),
-            ],
-          ),
-          if (availableSites.length > 2) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: _buildSiteDropdown(availableSites),
-            ),
-          ],
-          const SizedBox(height: 16),
-
-          // Role Priority Banner
-          if (widget.userProfile.isSiteIncharge && inchargePendingCount > 0) ...[
-            _buildPriorityBanner(
-              context: context,
-              title: '$inchargePendingCount Closures Awaiting Your Review',
-              subtitle:
-                  'Verify engineer actions and forward approved closures to Auditor.',
-              buttonLabel: 'Review Now',
-              color: const Color(0xFF0284C7),
-              onTap: () => widget.onNavigateToQueue(
-                const OmsQueueFilterRequest(initialSegmentIndex: 0),
-              ),
-            ),
-            const SizedBox(height: 14),
-          ],
-          if (widget.userProfile.isSiteEngineer && reworkEngineerCount > 0) ...[
-            _buildPriorityBanner(
-              context: context,
-              title: '$reworkEngineerCount Returned NCs Need Rework',
-              subtitle:
-                  'Review remarks from reviewer and resubmit updated proof photos.',
-              buttonLabel: 'Fix Now',
-              color: const Color(0xFFD97706),
-              onTap: () => widget.onNavigateToQueue(
-                const OmsQueueFilterRequest(
-                  initialSegmentIndex: 0,
-                  stageFilter: NcWorkflowStage.reworkEngineer,
+                const SizedBox(height: 10),
+                _buildSeverityAndAgingCard(
+                  context: context,
+                  totalOpen: stats.totalOpen,
+                  cfCount: stats.cfOpen,
+                  mcfCount: stats.mcfOpen,
+                  aobsCount: stats.aobsOpen,
+                  age0to7: stats.age0to7,
+                  age8to15: stats.age8to15,
+                  age16to30: stats.age16to30,
+                  age30Plus: stats.age30Plus,
                 ),
-              ),
-            ),
-            const SizedBox(height: 14),
-          ],
 
-          // 2x2 KPI Summary Grid
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _buildMetricCard(
-                    context: context,
-                    title: 'Open NCs',
-                    value: '$openEngineerCount',
-                    subtitle: reworkEngineerCount > 0
-                        ? '$reworkEngineerCount rework'
-                        : 'Action pending',
-                    accentColor: const Color(0xFFEF4444),
-                    onTap: () => widget.onNavigateToQueue(
-                      OmsQueueFilterRequest(
-                        initialSegmentIndex:
-                            widget.userProfile.isSiteIncharge ? 1 : 0,
-                      ),
+                if (widget.userProfile.isSiteIncharge &&
+                    engineerWorkload.isNotEmpty) ...[
+                  const SizedBox(height: 22),
+                  const Text(
+                    'Engineer Workload',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.2,
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildMetricCard(
-                    context: context,
-                    title: 'In Review',
-                    value: '$inReviewCount',
-                    accentColor: const Color(0xFFF59E0B),
-                    onTap: () => widget.onNavigateToQueue(
-                      OmsQueueFilterRequest(
-                        initialSegmentIndex:
-                            widget.userProfile.isSiteIncharge ? 0 : 1,
+                  const SizedBox(height: 10),
+                  _buildEngineerWorkloadCard(context, engineerWorkload),
+                ],
+
+                const SizedBox(height: 22),
+
+                // Turbine Performance Header
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Turbine NC Progress',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
+                        ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${turbineGroups.length} Turbines',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
+                const SizedBox(height: 10),
+                if (turbineGroups.isEmpty) _buildEmptyStateCard(context),
               ],
             ),
           ),
-          const SizedBox(height: 10),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _buildMetricCard(
-                    context: context,
-                    title: 'Closed (Approved)',
-                    value: '$closedCount',
-                    subtitle: 'Of $totalNcs total NCs',
-                    accentColor: const Color(0xFF10B981),
-                    onTap: () => widget.onNavigateToQueue(
-                      const OmsQueueFilterRequest(initialSegmentIndex: 2),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildMetricCard(
-                    context: context,
-                    title: 'Closure Rate',
-                    value: '$closureRate%',
-                    subtitle: 'Of $totalNcs total NCs',
-                    accentColor: const Color(0xFF6366F1),
-                    onTap: () => widget.onNavigateToQueue(
-                      const OmsQueueFilterRequest(initialSegmentIndex: 2),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 22),
-
-          // Severity & Aging Card
-          const Text(
-            'Open NC Severity & Aging',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.2,
-            ),
-          ),
-          const SizedBox(height: 10),
-          _buildSeverityAndAgingCard(
-            context: context,
-            totalOpen: openItems.length,
-            cfCount: cfOpen,
-            mcfCount: mcfOpen,
-            aobsCount: aobsOpen,
-            age0to7: age0to7,
-            age8to15: age8to15,
-            age16to30: age16to30,
-            age30Plus: age30Plus,
-          ),
-
-          if (widget.userProfile.isSiteIncharge &&
-              engineerWorkload.isNotEmpty) ...[
-            const SizedBox(height: 22),
-            const Text(
-              'Engineer Workload',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.2,
+        ),
+        if (turbineGroups.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.builder(
+              itemCount: turbineGroups.length,
+              itemBuilder: (context, index) => _buildTurbineRow(
+                context: context,
+                group: turbineGroups[index],
               ),
             ),
-            const SizedBox(height: 10),
-            _buildEngineerWorkloadCard(context, engineerWorkload),
-          ],
-
-          const SizedBox(height: 22),
-
-          // Turbine Performance List
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Turbine NC Progress',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.2,
-                ),
-              ),
-              Text(
-                '${turbineGroups.length} Turbines',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
           ),
-          const SizedBox(height: 10),
-          if (turbineGroups.isEmpty)
-            _buildEmptyStateCard(context)
-          else
-            ...turbineGroups.map(
-              (group) => _buildTurbineRow(context: context, group: group),
-            ),
-        ],
-      ),
+        SliverToBoxAdapter(
+          child: SizedBox(height: MediaQuery.paddingOf(context).bottom + 20),
+        ),
+      ],
     );
   }
 
@@ -451,6 +617,7 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
       child: Container(
+        constraints: const BoxConstraints(minHeight: 104),
         decoration: BoxDecoration(
           color: Theme.of(context).cardColor,
           borderRadius: BorderRadius.circular(16),
@@ -959,44 +1126,6 @@ class _OmsDashboardTabState extends State<OmsDashboardTab> {
     }
     final list = set.toList()..sort();
     return ['All Sites', ...list];
-  }
-
-  List<_TurbineGroup> _groupByTurbine(List<OmsNcItem> items) {
-    final map = <String, List<OmsNcItem>>{};
-    for (final item in items) {
-      final key = '${item.site}__${item.turbine}';
-      map.putIfAbsent(key, () => []).add(item);
-    }
-    final groups = map.values.map((list) {
-      final closed = list.where((i) => i.stage.isClosed).length;
-      return _TurbineGroup(
-        site: list.first.site,
-        turbine: list.first.turbine,
-        items: list,
-        total: list.length,
-        closed: closed,
-      );
-    }).toList()
-      ..sort((a, b) => (b.total - b.closed).compareTo(a.total - a.closed));
-    return groups;
-  }
-
-  List<_EngineerWorkload> _groupEngineerWorkload(List<OmsNcItem> items) {
-    final map = <String, _EngineerWorkload>{};
-    for (final item in items) {
-      final name = item.assignedEngineerName.isNotEmpty
-          ? item.assignedEngineerName
-          : item.engineerSubmittedBy;
-      if (name.isEmpty) continue;
-      final existing = map.putIfAbsent(name, () => _EngineerWorkload(name: name));
-      if (item.stage.isClosed) {
-        existing.closedCount++;
-      } else {
-        existing.openCount++;
-      }
-    }
-    return map.values.toList()
-      ..sort((a, b) => b.openCount.compareTo(a.openCount));
   }
 }
 

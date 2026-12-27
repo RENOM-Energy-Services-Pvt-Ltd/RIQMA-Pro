@@ -23,11 +23,16 @@ class QmsToolsTab extends StatelessWidget {
         .toList();
 
     if (availableTools.isEmpty) {
-      return Scaffold(
-        backgroundColor: AppDesignTokens.canvas(context),
-        body: Center(
+      return ColoredBox(
+        color: AppDesignTokens.canvas(context),
+        child: Center(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28),
+            padding: EdgeInsets.fromLTRB(
+              28,
+              0,
+              28,
+              MediaQuery.paddingOf(context).bottom,
+            ),
             child: Container(
               width: double.infinity,
               constraints: const BoxConstraints(maxWidth: 420),
@@ -65,10 +70,15 @@ class QmsToolsTab extends StatelessWidget {
       );
     }
 
-    return Scaffold(
-      backgroundColor: AppDesignTokens.canvas(context),
-      body: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+    return ColoredBox(
+      color: AppDesignTokens.canvas(context),
+      child: ListView.separated(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          MediaQuery.paddingOf(context).bottom + 20,
+        ),
         itemCount: availableTools.length + 1,
         separatorBuilder: (context, index) => const SizedBox(height: 10),
         itemBuilder: (context, index) {

@@ -107,6 +107,8 @@ class OmsBeforeAfterStrip extends StatelessWidget {
                               width: 58,
                               height: 58,
                               fit: BoxFit.cover,
+                              cacheWidth: 200,
+                              filterQuality: FilterQuality.low,
                               errorBuilder: (_, _, _) => Container(
                                 width: 58,
                                 height: 58,
@@ -123,6 +125,8 @@ class OmsBeforeAfterStrip extends StatelessWidget {
                               width: 58,
                               height: 58,
                               fit: BoxFit.cover,
+                              cacheWidth: 200,
+                              filterQuality: FilterQuality.low,
                               errorBuilder: (_, _, _) => Container(
                                 width: 58,
                                 height: 58,
