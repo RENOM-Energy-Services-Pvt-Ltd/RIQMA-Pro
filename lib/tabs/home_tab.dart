@@ -89,8 +89,13 @@ class _HomeDashboardVm {
 /// Modern, lightweight, virtualized Field Auditor & Overview dashboard.
 class HomeTab extends StatefulWidget {
   final String? assignedState;
+  final VoidCallback? onOpenNcReview;
 
-  const HomeTab({super.key, this.assignedState});
+  const HomeTab({
+    super.key,
+    this.assignedState,
+    this.onOpenNcReview,
+  });
 
   @override
   State<HomeTab> createState() => _HomeTabState();
@@ -859,6 +864,10 @@ class _HomeTabState extends State<HomeTab> {
       color: Colors.transparent,
       child: InkWell(
         onTap: () {
+          if (widget.onOpenNcReview != null) {
+            widget.onOpenNcReview!();
+            return;
+          }
           Navigator.push(
             context,
             MaterialPageRoute<void>(

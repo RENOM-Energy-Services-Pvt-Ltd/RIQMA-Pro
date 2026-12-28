@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -6,10 +8,12 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import 'core/auth/user_session_provider.dart';
+import 'oms/models/oms_user_profile.dart';
+import 'oms/screens/oms_review_queue_screen.dart';
+import 'oms/services/oms_nc_repository.dart';
 import 'screens/activity_log_screen.dart';
 import 'screens/add_planning_screen.dart';
 import 'screens/audit/unplanned_audit_screen.dart';
-import 'screens/reports/auditor_reports_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/activity_log_service.dart';
 import 'services/app_update_service.dart';
@@ -37,6 +41,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _assignedState;
   String? _userName;
   String? _userRole;
+  OmsUserProfile? _omsProfile;
+  int _pendingNcCount = 0;
+  StreamSubscription<int>? _pendingNcSub;
   bool _isLoading = true;
 
   @override
@@ -47,6 +54,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     AuditManager.instance.clearSession();
     _loadUserName();
     _checkForStartupUpdate();
+  }
+
+  @override
+  void dispose() {
+    _pendingNcSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _checkForStartupUpdate() async {
@@ -62,17 +75,88 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  OmsUserProfile _profileFromSession(UserSession session) {
+    final parsedRole = OmsUserProfile.parseRole(
+      session.roleLabel.toLowerCase(),
+      teamType: session.teamType,
+    );
+    final rawState = session.assignedState ?? '';
+    final cleanState =
+        UserSessionProvider.isNonTerritorialState(rawState) ? '' : rawState;
+    return OmsUserProfile(
+      uid: session.actorId,
+      name: session.name,
+      email: session.email,
+      employeeId: session.username,
+      role: parsedRole,
+      roleDisplay: session.roleDisplay.isNotEmpty
+          ? session.roleDisplay
+          : parsedRole.defaultDisplayTitle,
+      teamType: session.teamType,
+      assignedState: cleanState,
+      assignedStateId: session.assignedStateId ?? '',
+      assignedSites: session.assignedSites,
+      assignedSiteIds: session.assignedSiteIds,
+    );
+  }
+
+  void _subscribePendingNcCount(OmsUserProfile profile) {
+    _pendingNcSub?.cancel();
+    _pendingNcSub = OmsNcRepository.instance
+        .watchPendingActionCount(profile)
+        .listen(
+      (pendingCount) {
+        if (mounted && _pendingNcCount != pendingCount) {
+          setState(() => _pendingNcCount = pendingCount);
+        }
+      },
+      onError: (Object err) {
+        debugPrint('Dashboard: pending NC count error: $err');
+      },
+    );
+  }
+
+  Future<void> _resolveFallbackOmsProfile() async {
+    OmsUserProfile profile;
+    try {
+      profile = await OmsUserProfile.resolveCurrentUser();
+    } catch (_) {
+      final parsedRole = OmsUserProfile.parseRole(_userRole);
+      final rawState = _assignedState ?? '';
+      final cleanState =
+          UserSessionProvider.isNonTerritorialState(rawState) ? '' : rawState;
+      final firebaseUser = FirebaseAuth.instance.currentUser;
+      profile = OmsUserProfile(
+        uid: firebaseUser?.uid ?? '',
+        name: _getDisplayName(),
+        email: firebaseUser?.email ?? '',
+        employeeId: '',
+        role: parsedRole,
+        roleDisplay: parsedRole.defaultDisplayTitle,
+        teamType: 'auditor',
+        assignedState: cleanState,
+        assignedSites: const <String>[],
+      );
+    }
+    if (!mounted) return;
+    setState(() => _omsProfile = profile);
+    _subscribePendingNcCount(profile);
+  }
+
   Future<void> _loadUserName() async {
     final session = context.read<UserSessionProvider>().session;
     if (session != null) {
+      final profile = _profileFromSession(session);
       if (mounted) {
         setState(() {
           _userRole = session.roleLabel.toLowerCase();
           _assignedState = session.assignedState;
           _userName = session.name;
+          _omsProfile = profile;
           _isLoading = false;
         });
       }
+      _subscribePendingNcCount(profile);
       SyncService.instance.startSync();
       return;
     }
@@ -120,6 +204,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _isLoading = false;
         });
       }
+      unawaited(_resolveFallbackOmsProfile());
       SyncService.instance.startSync();
       return;
     }
@@ -157,7 +242,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         debugPrint('Error fetching user profile: $e');
       }
     }
-    
+
+    unawaited(_resolveFallbackOmsProfile());
+
     if (mounted) {
       setState(() {
         _isLoading = false;
@@ -319,23 +406,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
           showHomeIndicator: false,
           currentIndex: _selectedIndex,
           onTap: _onItemTapped,
-          items: const [
-            FlipkartNavItem(
+          items: [
+            const FlipkartNavItem(
               icon: Icons.dashboard_outlined,
               activeIcon: Icons.dashboard_rounded,
               label: 'Dashboard',
             ),
-            FlipkartNavItem(
+            const FlipkartNavItem(
               icon: Icons.verified_user_outlined,
               activeIcon: Icons.verified_user_rounded,
               label: 'Audit',
             ),
             FlipkartNavItem(
-              icon: Icons.bar_chart_outlined,
-              activeIcon: Icons.bar_chart_rounded,
-              label: 'Statistics',
+              icon: Icons.fact_check_outlined,
+              activeIcon: Icons.fact_check_rounded,
+              label: 'NC Review',
+              badgeCount: _pendingNcCount,
             ),
-            FlipkartNavItem(
+            const FlipkartNavItem(
               icon: Icons.calendar_month_outlined,
               activeIcon: Icons.calendar_month_rounded,
               label: 'Planning',
@@ -397,18 +485,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return IndexedStack(
       index: _selectedIndex,
       children: [
-        _visitedTabIndices.contains(0)
-            ? HomeTab(assignedState: _assignedState)
-            : const SizedBox.shrink(),
-        _visitedTabIndices.contains(1)
-            ? AuditTab(assignedState: _assignedState)
-            : const SizedBox.shrink(),
-        _visitedTabIndices.contains(2)
-            ? AuditorReportsScreen(isManager: _userRole == 'manager')
-            : const SizedBox.shrink(),
-        _visitedTabIndices.contains(3)
-            ? PlanningTab(assignedState: _assignedState)
-            : const SizedBox.shrink(),
+        TickerMode(
+          enabled: _selectedIndex == 0,
+          child: _visitedTabIndices.contains(0)
+              ? HomeTab(
+                  assignedState: _assignedState,
+                  onOpenNcReview: () => _onItemTapped(2),
+                )
+              : const SizedBox.shrink(),
+        ),
+        TickerMode(
+          enabled: _selectedIndex == 1,
+          child: _visitedTabIndices.contains(1)
+              ? AuditTab(assignedState: _assignedState)
+              : const SizedBox.shrink(),
+        ),
+        TickerMode(
+          enabled: _selectedIndex == 2,
+          child: _visitedTabIndices.contains(2)
+              ? (_omsProfile != null
+                  ? OmsReviewQueueScreen(
+                      userProfile: _omsProfile!,
+                      embedded: true,
+                    )
+                  : AppSkeleton.list(context))
+              : const SizedBox.shrink(),
+        ),
+        TickerMode(
+          enabled: _selectedIndex == 3,
+          child: _visitedTabIndices.contains(3)
+              ? PlanningTab(assignedState: _assignedState)
+              : const SizedBox.shrink(),
+        ),
       ],
     );
   }

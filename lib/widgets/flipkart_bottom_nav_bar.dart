@@ -8,11 +8,13 @@ class FlipkartNavItem {
   final IconData icon;
   final String label;
   final IconData? activeIcon;
+  final int badgeCount;
 
   const FlipkartNavItem({
     required this.icon,
     required this.label,
     this.activeIcon,
+    this.badgeCount = 0,
   });
 }
 
@@ -504,27 +506,89 @@ class _FlipkartBottomNavBarState extends State<FlipkartBottomNavBar>
                                                 offset: Offset(0, iconOffsetY),
                                                 child: Transform.scale(
                                                   scale: iconScale,
-                                                  child: Icon(
-                                                    (proximity > 0.6 &&
-                                                            item.activeIcon !=
-                                                                null)
-                                                        ? item.activeIcon
-                                                        : item.icon,
-                                                    size: 22,
-                                                    color: itemColor,
-                                                    shadows: isSelected
-                                                        ? [
-                                                            Shadow(
-                                                              color: activeColor
-                                                                  .withValues(
-                                                                alpha: isDark
-                                                                    ? 0.65
-                                                                    : 0.40,
+                                                  child: Builder(
+                                                    builder: (context) {
+                                                      final iconWidget = Icon(
+                                                        (proximity > 0.6 &&
+                                                                item.activeIcon !=
+                                                                    null)
+                                                            ? item.activeIcon
+                                                            : item.icon,
+                                                        size: 22,
+                                                        color: itemColor,
+                                                        shadows: isSelected
+                                                            ? [
+                                                                Shadow(
+                                                                  color: activeColor
+                                                                      .withValues(
+                                                                    alpha: isDark
+                                                                        ? 0.65
+                                                                        : 0.40,
+                                                                  ),
+                                                                  blurRadius: 10,
+                                                                ),
+                                                              ]
+                                                            : null,
+                                                      );
+                                                      if (item.badgeCount <= 0) {
+                                                        return iconWidget;
+                                                      }
+                                                      final badgeText =
+                                                          item.badgeCount > 99
+                                                              ? '99+'
+                                                              : '${item.badgeCount}';
+                                                      return Stack(
+                                                        clipBehavior: Clip.none,
+                                                        children: [
+                                                          iconWidget,
+                                                          Positioned(
+                                                            right: -9,
+                                                            top: -5,
+                                                            child: Container(
+                                                              padding:
+                                                                  const EdgeInsets
+                                                                      .symmetric(
+                                                                horizontal: 4.5,
+                                                                vertical: 1,
                                                               ),
-                                                              blurRadius: 10,
+                                                              decoration:
+                                                                  BoxDecoration(
+                                                                color: const Color(
+                                                                  0xFFD32F2F,
+                                                                ),
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                  10,
+                                                                ),
+                                                                border: Border.all(
+                                                                  color: isDark
+                                                                      ? const Color(
+                                                                          0xFF1E2430,
+                                                                        )
+                                                                      : Colors
+                                                                          .white,
+                                                                  width: 1,
+                                                                ),
+                                                              ),
+                                                              child: Text(
+                                                                badgeText,
+                                                                style:
+                                                                    const TextStyle(
+                                                                  color: Colors
+                                                                      .white,
+                                                                  fontSize: 9,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w800,
+                                                                  height: 1.1,
+                                                                ),
+                                                              ),
                                                             ),
-                                                          ]
-                                                        : null,
+                                                          ),
+                                                        ],
+                                                      );
+                                                    },
                                                   ),
                                                 ),
                                               ),

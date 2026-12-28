@@ -597,7 +597,12 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
   Widget _buildEmptyState(BuildContext context) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(28),
+        padding: EdgeInsets.fromLTRB(
+          28,
+          28,
+          28,
+          28 + MediaQuery.paddingOf(context).bottom,
+        ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
