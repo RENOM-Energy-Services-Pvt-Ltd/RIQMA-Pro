@@ -161,7 +161,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
   final Map<String, String> _referenceNames = {};
   
   // Master data for Task 7 / NC categorization
-  List<Map<String, dynamic>> _rootCauses = [];
   List<Map<String, String>> _ncCategories = [];
 
   @override
@@ -170,7 +169,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
     _loadSavedData();
     _loadCachedReferences();
     _fetchReferences();
-    _fetchRootCauses();
     _fetchNcCategories();
   }
 
@@ -191,73 +189,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
       }
     } catch (e) {
       debugPrint('Error loading cached references: $e');
-    }
-  }
-
-  Future<void> _fetchRootCauses() async {
-    try {
-      final doc = await FirebaseFirestore.instance
-          .collection('audit_configs')
-          .doc('root_causes')
-          .get();
-      if (doc.exists && mounted) {
-        final data = doc.data();
-        if (data != null) {
-          final parsed = <Map<String, dynamic>>[];
-          final items = data['items'];
-          if (items is List && items.isNotEmpty) {
-            for (final raw in items) {
-              if (raw is Map) {
-                final id = CanonicalSchema.firstNonEmpty([
-                  raw['id'],
-                  raw['root_cause_id'],
-                ], ignorePlaceholder: false);
-                final label = CanonicalSchema.firstNonEmpty([
-                  raw['label'],
-                  raw['name'],
-                ], ignorePlaceholder: false);
-                if (label.isNotEmpty) {
-                  if (id.isNotEmpty) {
-                    CanonicalSchema.registerMasterLabel('root_cause', id, label);
-                  }
-                  parsed.add({
-                    'id': id,
-                    'label': label,
-                    'is_material': raw['is_material'] == true,
-                  });
-                }
-              } else if (raw != null) {
-                final label = raw.toString().trim();
-                if (label.isNotEmpty) {
-                  parsed.add({
-                    'id': '',
-                    'label': label,
-                    'is_material': false,
-                  });
-                }
-              }
-            }
-          } else if (data['values'] is List) {
-            for (final raw in (data['values'] as List)) {
-              final label = (raw ?? '').toString().trim();
-              if (label.isNotEmpty) {
-                parsed.add({
-                  'id': '',
-                  'label': label,
-                  'is_material': false,
-                });
-              }
-            }
-          }
-          if (parsed.isNotEmpty) {
-            setState(() {
-              _rootCauses = parsed;
-            });
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('Error fetching root causes: $e');
     }
   }
 
@@ -410,8 +341,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
       'closure_workflow_stage',
       'severity',
       'sub_status',
-      'root_cause',
-      'root_cause_id',
       'nc_category',
       'nc_category_id',
     };
@@ -797,7 +726,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
                             taskId: taskId,
                             taskData: taskData,
                             referenceName: referenceName.isNotEmpty ? referenceName : 'N/A', // This is already prioritized in the parent via _referenceNames
-                            rootCauses: _rootCauses,
                             ncCategories: _ncCategories,
                             initialAnswer: auditData[taskId] ?? {},
                             onAnswerChanged: (key, value, {bool shouldSetState = true}) {
@@ -936,7 +864,6 @@ class TaskPageItem extends StatefulWidget {
   final String taskId;
   final Map<String, dynamic> taskData;
   final String referenceName;
-  final List<Map<String, dynamic>> rootCauses;
   final List<Map<String, String>> ncCategories;
   final Map<String, dynamic> initialAnswer;
   final void Function(String key, dynamic value, {bool shouldSetState}) onAnswerChanged;
@@ -951,7 +878,6 @@ class TaskPageItem extends StatefulWidget {
     required this.taskId,
     required this.taskData,
     required this.referenceName,
-    required this.rootCauses,
     required this.initialAnswer,
     required this.onAnswerChanged,
     required this.onCapturePhoto,
@@ -978,8 +904,6 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
   late TextEditingController _closureRemarkController;
   late FocusNode _closureRemarkFocusNode;
   String? _closurePhotoPath;
-  String? _closureRootCause;
-  String? _closureRootCauseId;
   String? _selectedNcCategory;
 
   @override
@@ -1029,19 +953,6 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
   }
 
   void _resolveInitialDropdownValues() {
-    final rcId = CanonicalSchema.readRootCauseId(widget.initialAnswer);
-    final rcLabel = CanonicalSchema.readRootCause(widget.initialAnswer);
-    _closureRootCauseId = rcId.isNotEmpty ? rcId : null;
-    if (rcId.isNotEmpty && widget.rootCauses.isNotEmpty) {
-      final match = widget.rootCauses.cast<Map<String, dynamic>?>().firstWhere(
-        (opt) => opt != null && opt['id']?.toString() == rcId,
-        orElse: () => null,
-      );
-      _closureRootCause = match?['label']?.toString() ?? (rcLabel.isNotEmpty ? rcLabel : null);
-    } else {
-      _closureRootCause = rcLabel.isNotEmpty ? rcLabel : null;
-    }
-
     final ncId = CanonicalSchema.readNcCategoryId(widget.initialAnswer);
     final ncLabel = CanonicalSchema.readNcCategory(widget.initialAnswer);
     if (ncId.isNotEmpty && widget.ncCategories.isNotEmpty) {
@@ -1058,8 +969,7 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
   @override
   void didUpdateWidget(covariant TaskPageItem oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.rootCauses != widget.rootCauses ||
-        oldWidget.ncCategories != widget.ncCategories) {
+    if (oldWidget.ncCategories != widget.ncCategories) {
       _resolveInitialDropdownValues();
     }
   }
@@ -1976,16 +1886,6 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     }
 
     widget.onAnswerChanged('closure_remark', remark, shouldSetState: false);
-    if (_closureRootCause != null) {
-      widget.onAnswerChanged('root_cause', _closureRootCause, shouldSetState: false);
-      widget.onAnswerChanged(
-        'root_cause_id',
-        (_closureRootCauseId != null && _closureRootCauseId!.isNotEmpty)
-            ? _closureRootCauseId
-            : null,
-        shouldSetState: false,
-      );
-    }
     if (isComplete) {
       widget.onAnswerChanged('status', 'Not OK', shouldSetState: false);
       widget.onAnswerChanged('closed_during_audit', true, shouldSetState: false);
@@ -2110,69 +2010,6 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
               ),
               maxLines: 2,
             ),
-            if (widget.rootCauses.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Builder(
-                builder: (context) {
-                  final rcLabels = widget.rootCauses
-                      .map((c) => c['label']?.toString() ?? '')
-                      .where((l) => l.isNotEmpty)
-                      .toList();
-                  if (_closureRootCause != null &&
-                      _closureRootCause!.isNotEmpty &&
-                      !rcLabels.contains(_closureRootCause)) {
-                    rcLabels.add(_closureRootCause!);
-                  }
-                  return DropdownButtonFormField<String?>(
-                    initialValue: _closureRootCause,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Root Cause',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
-                      ),
-                      filled: true,
-                      fillColor: Colors.white,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    ),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('None / Select later'),
-                      ),
-                      ...rcLabels.map(
-                        (cause) => DropdownMenuItem<String?>(
-                          value: cause,
-                          child: Text(cause),
-                        ),
-                      ),
-                    ],
-                    onChanged: (val) {
-                      String? matchedId;
-                      if (val != null) {
-                        final found = widget.rootCauses.cast<Map<String, dynamic>?>().firstWhere(
-                          (c) => c != null && c['label']?.toString() == val,
-                          orElse: () => null,
-                        );
-                        final idStr = found?['id']?.toString() ?? '';
-                        matchedId = idStr.isNotEmpty ? idStr : null;
-                      }
-                      setState(() {
-                        _closureRootCause = val;
-                        _closureRootCauseId = matchedId;
-                      });
-                      if (val == null) {
-                        widget.onAnswerChanged('root_cause', null, shouldSetState: false);
-                        widget.onAnswerChanged('root_cause_id', null, shouldSetState: false);
-                      }
-                      _syncClosureAutoSave();
-                    },
-                  );
-                },
-              ),
-            ],
             const SizedBox(height: 12),
             const Text(
               'Proof of Correction',

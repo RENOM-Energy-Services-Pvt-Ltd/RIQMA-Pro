@@ -58,15 +58,12 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
   // Status is null by default: Neither OK nor Not OK is pre-selected
   String? _status;
   String? _subStatus;
-  String? _selectedRootCause;
-  String? _selectedRootCauseId;
   String? _selectedNcCategory;
   String? _selectedNcCategoryId;
   final List<String> _photos = [];
   bool _isCorrected = false;
   String? _closurePhotoPath;
 
-  List<Map<String, dynamic>> _rootCauses = [];
   List<Map<String, String>> _ncCategories = [];
   bool _isClosureFormOpen = false;
   late FocusNode _observationFocusNode;
@@ -115,11 +112,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
         ? CanonicalSchema.normalizeSeverityCode(rawSeverity, fallback: rawSeverity)
         : null;
 
-    final rcId = CanonicalSchema.readRootCauseId(data);
-    final rcName = CanonicalSchema.readRootCause(data);
-    _selectedRootCauseId = rcId.isNotEmpty ? rcId : null;
-    _selectedRootCause = rcName.isNotEmpty ? rcName : null;
-
     final ncId = CanonicalSchema.readNcCategoryId(data);
     final ncName = CanonicalSchema.readNcCategory(data);
     _selectedNcCategoryId = ncId.isNotEmpty ? ncId : null;
@@ -137,7 +129,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
         (_closurePhotoPath != null && _closurePhotoPath!.isNotEmpty);
 
     _fetchReferences();
-    _fetchRootCauses();
     _fetchNcCategories();
   }
 
@@ -190,74 +181,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       if (mounted) {
         setState(() => _isLoadingReferences = false);
       }
-    }
-  }
-
-  Future<void> _fetchRootCauses() async {
-    try {
-      final doc = await FirebaseFirestore.instance
-          .collection('audit_configs')
-          .doc('root_causes')
-          .get();
-      if (doc.exists && mounted) {
-        final data = doc.data();
-        if (data != null) {
-          final parsed = <Map<String, dynamic>>[];
-          final items = data['items'];
-          if (items is List && items.isNotEmpty) {
-            for (final raw in items) {
-              if (raw is Map) {
-                final id = CanonicalSchema.firstNonEmpty([
-                  raw['id'],
-                  raw['root_cause_id'],
-                ], ignorePlaceholder: false);
-                final label = CanonicalSchema.firstNonEmpty([
-                  raw['label'],
-                  raw['name'],
-                ], ignorePlaceholder: false);
-                if (label.isNotEmpty) {
-                  if (id.isNotEmpty) {
-                    CanonicalSchema.registerMasterLabel('root_cause', id, label);
-                  }
-                  parsed.add({
-                    'id': id,
-                    'label': label,
-                    'is_material': raw['is_material'] == true,
-                  });
-                }
-              } else if (raw != null) {
-                final label = raw.toString().trim();
-                if (label.isNotEmpty) {
-                  parsed.add({'id': '', 'label': label, 'is_material': false});
-                }
-              }
-            }
-          } else if (data['values'] is List) {
-            for (final raw in (data['values'] as List)) {
-              final label = (raw ?? '').toString().trim();
-              if (label.isNotEmpty) {
-                parsed.add({'id': '', 'label': label, 'is_material': false});
-              }
-            }
-          }
-          if (parsed.isNotEmpty) {
-            setState(() {
-              _rootCauses = parsed;
-              if (_selectedRootCauseId != null && _selectedRootCauseId!.isNotEmpty) {
-                final match = parsed.cast<Map<String, dynamic>?>().firstWhere(
-                  (c) => c != null && c['id']?.toString() == _selectedRootCauseId,
-                  orElse: () => null,
-                );
-                if (match != null) {
-                  _selectedRootCause = match['label']?.toString();
-                }
-              }
-            });
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('Error fetching root causes: $e');
     }
   }
 
@@ -460,19 +383,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       ..['is_corrected'] = _isCorrected
       ..['closure_remark'] = _closureRemarkController.text.trim();
 
-    if (_selectedRootCause != null && _selectedRootCause!.isNotEmpty) {
-      updated['root_cause'] = _selectedRootCause;
-      if (_selectedRootCauseId != null && _selectedRootCauseId!.isNotEmpty) {
-        updated['root_cause_id'] = _selectedRootCauseId;
-      } else {
-        updated.remove('root_cause_id');
-      }
-    } else {
-      updated
-        ..remove('root_cause')
-        ..remove('root_cause_id');
-    }
-
     if (_selectedNcCategory != null && _selectedNcCategory!.isNotEmpty) {
       updated['nc_category'] = _selectedNcCategory;
       if (_selectedNcCategoryId != null && _selectedNcCategoryId!.isNotEmpty) {
@@ -645,10 +555,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       'sub_status': severityVal,
       'observation': _observationController.text.trim(),
       'remarks': '',
-      if (_selectedRootCause != null && _selectedRootCause!.isNotEmpty)
-        'root_cause': _selectedRootCause,
-      if (_selectedRootCauseId != null && _selectedRootCauseId!.isNotEmpty)
-        'root_cause_id': _selectedRootCauseId,
       if (_selectedNcCategory != null && _selectedNcCategory!.isNotEmpty)
         'nc_category': _selectedNcCategory,
       if (_selectedNcCategoryId != null && _selectedNcCategoryId!.isNotEmpty)
@@ -1359,68 +1265,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                               setState(() {
                                 _selectedNcCategory = val;
                                 _selectedNcCategoryId = matchedId;
-                              });
-                              _autoSyncExistingNc();
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-
-                  // Card 6: Root Cause Dropdown (If available)
-                  if (_rootCauses.isNotEmpty) ...[
-                    _buildElectricCard(
-                      sectionTitle: 'Root Cause',
-                      child: Builder(
-                        builder: (context) {
-                          final rcLabels = _rootCauses
-                              .map((c) => c['label']?.toString() ?? '')
-                              .where((l) => l.isNotEmpty)
-                              .toList();
-                          if (_selectedRootCause != null &&
-                              _selectedRootCause!.isNotEmpty &&
-                              !rcLabels.contains(_selectedRootCause)) {
-                            rcLabels.add(_selectedRootCause!);
-                          }
-                          return DropdownButtonFormField<String?>(
-                            initialValue: _selectedRootCause,
-                            isExpanded: true,
-                            decoration: InputDecoration(
-                              labelText: 'Select Root Cause',
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: BorderSide(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
-                              ),
-                              filled: true,
-                              fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            ),
-                            items: [
-                              const DropdownMenuItem<String?>(
-                                value: null,
-                                child: Text('None / Select later'),
-                              ),
-                              ...rcLabels.map((rc) => DropdownMenuItem<String?>(
-                                    value: rc,
-                                    child: Text(rc, style: const TextStyle(fontSize: 13, fontFamily: 'Outfit')),
-                                  )),
-                            ],
-                            onChanged: (val) {
-                              String? matchedId;
-                              if (val != null) {
-                                final found = _rootCauses.cast<Map<String, dynamic>?>().firstWhere(
-                                  (c) => c != null && c['label']?.toString() == val,
-                                  orElse: () => null,
-                                );
-                                final idStr = found?['id']?.toString() ?? '';
-                                matchedId = idStr.isNotEmpty ? idStr : null;
-                              }
-                              setState(() {
-                                _selectedRootCause = val;
-                                _selectedRootCauseId = matchedId;
                               });
                               _autoSyncExistingNc();
                             },
