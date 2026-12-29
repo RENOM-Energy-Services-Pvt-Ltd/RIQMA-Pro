@@ -159,9 +159,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
 
   // Cache for reference names: { 'referenceId': 'Reference Name' }
   final Map<String, String> _referenceNames = {};
-  
-  // Master data for Task 7 / NC categorization
-  List<Map<String, String>> _ncCategories = [];
 
   @override
   void initState() {
@@ -169,7 +166,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
     _loadSavedData();
     _loadCachedReferences();
     _fetchReferences();
-    _fetchNcCategories();
   }
 
   Future<void> _loadCachedReferences() async {
@@ -189,61 +185,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
       }
     } catch (e) {
       debugPrint('Error loading cached references: $e');
-    }
-  }
-
-  Future<void> _fetchNcCategories() async {
-    try {
-      final doc = await FirebaseFirestore.instance
-          .collection('audit_configs')
-          .doc('nc_categories')
-          .get();
-      if (doc.exists && mounted) {
-        final data = doc.data();
-        if (data != null) {
-          final parsed = <Map<String, String>>[];
-          final items = data['items'];
-          if (items is List && items.isNotEmpty) {
-            for (final raw in items) {
-              if (raw is Map) {
-                final id = CanonicalSchema.firstNonEmpty([
-                  raw['id'],
-                  raw['nc_category_id'],
-                ], ignorePlaceholder: false);
-                final label = CanonicalSchema.firstNonEmpty([
-                  raw['name'],
-                  raw['label'],
-                ], ignorePlaceholder: false);
-                if (label.isNotEmpty) {
-                  if (id.isNotEmpty) {
-                    CanonicalSchema.registerMasterLabel('nc_category', id, label);
-                  }
-                  parsed.add({'id': id, 'label': label});
-                }
-              } else if (raw != null) {
-                final label = raw.toString().trim();
-                if (label.isNotEmpty) {
-                  parsed.add({'id': '', 'label': label});
-                }
-              }
-            }
-          } else if (data['values'] is List) {
-            for (final raw in (data['values'] as List)) {
-              final label = (raw ?? '').toString().trim();
-              if (label.isNotEmpty) {
-                parsed.add({'id': '', 'label': label});
-              }
-            }
-          }
-          if (parsed.isNotEmpty) {
-            setState(() {
-              _ncCategories = parsed;
-            });
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('Error fetching NC categories: $e');
     }
   }
 
@@ -341,8 +282,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
       'closure_workflow_stage',
       'severity',
       'sub_status',
-      'nc_category',
-      'nc_category_id',
     };
     void applyMutation() {
       if (!auditData.containsKey(taskId)) {
@@ -726,7 +665,6 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
                             taskId: taskId,
                             taskData: taskData,
                             referenceName: referenceName.isNotEmpty ? referenceName : 'N/A', // This is already prioritized in the parent via _referenceNames
-                            ncCategories: _ncCategories,
                             initialAnswer: auditData[taskId] ?? {},
                             onAnswerChanged: (key, value, {bool shouldSetState = true}) {
                               _updateAnswer(taskId, key, value, shouldSetState: shouldSetState);
@@ -864,7 +802,6 @@ class TaskPageItem extends StatefulWidget {
   final String taskId;
   final Map<String, dynamic> taskData;
   final String referenceName;
-  final List<Map<String, String>> ncCategories;
   final Map<String, dynamic> initialAnswer;
   final void Function(String key, dynamic value, {bool shouldSetState}) onAnswerChanged;
   final VoidCallback onCapturePhoto;
@@ -883,7 +820,6 @@ class TaskPageItem extends StatefulWidget {
     required this.onCapturePhoto,
     required this.onRemovePhoto,
     required this.turbineModelRef,
-    this.ncCategories = const <Map<String, String>>[],
     this.draftId,
     this.isPageScrolling,
     this.isTextEditing,
@@ -904,7 +840,6 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
   late TextEditingController _closureRemarkController;
   late FocusNode _closureRemarkFocusNode;
   String? _closurePhotoPath;
-  String? _selectedNcCategory;
 
   @override
   bool get wantKeepAlive => true;
@@ -934,7 +869,6 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     _closurePhotoPath = (localClosurePhoto != null && localClosurePhoto.isNotEmpty)
         ? localClosurePhoto
         : (existingClosurePhotos.isNotEmpty ? existingClosurePhotos.first : null);
-    _resolveInitialDropdownValues();
 
     _isClosureFormOpen = CanonicalSchema.isClosedDuringAudit(widget.initialAnswer) ||
         _closureRemarkController.text.trim().isNotEmpty ||
@@ -950,28 +884,6 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
         widget.onAnswerChanged('reference_name', widget.referenceName);
       }
     });
-  }
-
-  void _resolveInitialDropdownValues() {
-    final ncId = CanonicalSchema.readNcCategoryId(widget.initialAnswer);
-    final ncLabel = CanonicalSchema.readNcCategory(widget.initialAnswer);
-    if (ncId.isNotEmpty && widget.ncCategories.isNotEmpty) {
-      final match = widget.ncCategories.cast<Map<String, String>?>().firstWhere(
-        (opt) => opt != null && opt['id'] == ncId,
-        orElse: () => null,
-      );
-      _selectedNcCategory = match?['label'] ?? (ncLabel.isNotEmpty ? ncLabel : null);
-    } else {
-      _selectedNcCategory = ncLabel.isNotEmpty ? ncLabel : null;
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant TaskPageItem oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.ncCategories != widget.ncCategories) {
-      _resolveInitialDropdownValues();
-    }
   }
 
   @override
@@ -1369,15 +1281,6 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
             ),
           ),
           const SizedBox(height: 10),
-
-          // Optional NC Category Card (when Not OK & config loaded)
-          if (status == 'Not OK' && widget.ncCategories.isNotEmpty) ...[
-            _buildElectricCard(
-              sectionTitle: 'NC Category',
-              child: _buildNcCategoryDropdown(),
-            ),
-            const SizedBox(height: 10),
-          ],
 
           // Closure During Audit Card (Inline form on same page)
           if (status == 'Not OK' || isClosedDuringAudit) ...[
@@ -1813,58 +1716,6 @@ class _TaskPageItemState extends State<TaskPageItem> with AutomaticKeepAliveClie
     }
 
     return button;
-  }
-
-  Widget _buildNcCategoryDropdown() {
-    final labels = widget.ncCategories
-        .map((c) => c['label'] ?? '')
-        .where((l) => l.isNotEmpty)
-        .toList();
-    if (_selectedNcCategory != null &&
-        _selectedNcCategory!.isNotEmpty &&
-        !labels.contains(_selectedNcCategory)) {
-      labels.add(_selectedNcCategory!);
-    }
-    return DropdownButtonFormField<String?>(
-      initialValue: _selectedNcCategory,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: 'Select NC Category (Optional)',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
-        ),
-        filled: true,
-        fillColor: Colors.white,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      ),
-      items: [
-        const DropdownMenuItem<String?>(
-          value: null,
-          child: Text('None / Select later'),
-        ),
-        ...labels.map((label) => DropdownMenuItem<String?>(
-              value: label,
-              child: Text(label),
-            )),
-      ],
-      onChanged: (val) {
-        String? matchedId;
-        if (val != null) {
-          final found = widget.ncCategories.cast<Map<String, String>?>().firstWhere(
-            (c) => c != null && c['label'] == val,
-            orElse: () => null,
-          );
-          matchedId = (found?['id']?.isNotEmpty == true) ? found!['id'] : null;
-        }
-        setState(() {
-          _selectedNcCategory = val;
-        });
-        widget.onAnswerChanged('nc_category', val, shouldSetState: false);
-        widget.onAnswerChanged('nc_category_id', matchedId);
-      },
-    );
   }
 
   void _syncClosureAutoSave({bool shouldSetState = true}) {

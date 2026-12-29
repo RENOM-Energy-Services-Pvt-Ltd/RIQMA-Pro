@@ -58,13 +58,10 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
   // Status is null by default: Neither OK nor Not OK is pre-selected
   String? _status;
   String? _subStatus;
-  String? _selectedNcCategory;
-  String? _selectedNcCategoryId;
   final List<String> _photos = [];
   bool _isCorrected = false;
   String? _closurePhotoPath;
 
-  List<Map<String, String>> _ncCategories = [];
   bool _isClosureFormOpen = false;
   late FocusNode _observationFocusNode;
 
@@ -112,11 +109,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
         ? CanonicalSchema.normalizeSeverityCode(rawSeverity, fallback: rawSeverity)
         : null;
 
-    final ncId = CanonicalSchema.readNcCategoryId(data);
-    final ncName = CanonicalSchema.readNcCategory(data);
-    _selectedNcCategoryId = ncId.isNotEmpty ? ncId : null;
-    _selectedNcCategory = ncName.isNotEmpty ? ncName : null;
-
     if (data.containsKey('photos') && data['photos'] is List) {
       _photos.addAll(List<String>.from(data['photos'] as List));
     }
@@ -129,7 +121,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
         (_closurePhotoPath != null && _closurePhotoPath!.isNotEmpty);
 
     _fetchReferences();
-    _fetchNcCategories();
   }
 
   @override
@@ -181,70 +172,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       if (mounted) {
         setState(() => _isLoadingReferences = false);
       }
-    }
-  }
-
-  Future<void> _fetchNcCategories() async {
-    try {
-      final doc = await FirebaseFirestore.instance
-          .collection('audit_configs')
-          .doc('nc_categories')
-          .get();
-      if (doc.exists && mounted) {
-        final data = doc.data();
-        if (data != null) {
-          final parsed = <Map<String, String>>[];
-          final items = data['items'];
-          if (items is List && items.isNotEmpty) {
-            for (final raw in items) {
-              if (raw is Map) {
-                final id = CanonicalSchema.firstNonEmpty([
-                  raw['id'],
-                  raw['nc_category_id'],
-                ], ignorePlaceholder: false);
-                final label = CanonicalSchema.firstNonEmpty([
-                  raw['name'],
-                  raw['label'],
-                ], ignorePlaceholder: false);
-                if (label.isNotEmpty) {
-                  if (id.isNotEmpty) {
-                    CanonicalSchema.registerMasterLabel('nc_category', id, label);
-                  }
-                  parsed.add({'id': id, 'label': label});
-                }
-              } else if (raw != null) {
-                final label = raw.toString().trim();
-                if (label.isNotEmpty) {
-                  parsed.add({'id': '', 'label': label});
-                }
-              }
-            }
-          } else if (data['values'] is List) {
-            for (final raw in (data['values'] as List)) {
-              final label = (raw ?? '').toString().trim();
-              if (label.isNotEmpty) {
-                parsed.add({'id': '', 'label': label});
-              }
-            }
-          }
-          if (parsed.isNotEmpty) {
-            setState(() {
-              _ncCategories = parsed;
-              if (_selectedNcCategoryId != null && _selectedNcCategoryId!.isNotEmpty) {
-                final match = parsed.cast<Map<String, String>?>().firstWhere(
-                  (c) => c != null && c['id'] == _selectedNcCategoryId,
-                  orElse: () => null,
-                );
-                if (match != null) {
-                  _selectedNcCategory = match['label'];
-                }
-              }
-            });
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('Error fetching NC categories: $e');
     }
   }
 
@@ -382,19 +309,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       ..['is_closed'] = _isCorrected
       ..['is_corrected'] = _isCorrected
       ..['closure_remark'] = _closureRemarkController.text.trim();
-
-    if (_selectedNcCategory != null && _selectedNcCategory!.isNotEmpty) {
-      updated['nc_category'] = _selectedNcCategory;
-      if (_selectedNcCategoryId != null && _selectedNcCategoryId!.isNotEmpty) {
-        updated['nc_category_id'] = _selectedNcCategoryId;
-      } else {
-        updated.remove('nc_category_id');
-      }
-    } else {
-      updated
-        ..remove('nc_category')
-        ..remove('nc_category_id');
-    }
 
     if (_closurePhotoPath != null && _closurePhotoPath!.isNotEmpty) {
       if (_closurePhotoPath!.startsWith('http')) {
@@ -555,10 +469,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
       'sub_status': severityVal,
       'observation': _observationController.text.trim(),
       'remarks': '',
-      if (_selectedNcCategory != null && _selectedNcCategory!.isNotEmpty)
-        'nc_category': _selectedNcCategory,
-      if (_selectedNcCategoryId != null && _selectedNcCategoryId!.isNotEmpty)
-        'nc_category_id': _selectedNcCategoryId,
       'photos': _photos,
       'closed_during_audit': _isCorrected,
       'is_closed': _isCorrected,
@@ -1213,67 +1123,6 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-
-                  // Card 5: NC Category Dropdown (If available and Not OK)
-                  if (_status == 'Not OK' && _ncCategories.isNotEmpty) ...[
-                    _buildElectricCard(
-                      sectionTitle: 'NC Category',
-                      child: Builder(
-                        builder: (context) {
-                          final ncLabels = _ncCategories
-                              .map((c) => c['label'] ?? '')
-                              .where((l) => l.isNotEmpty)
-                              .toList();
-                          if (_selectedNcCategory != null &&
-                              _selectedNcCategory!.isNotEmpty &&
-                              !ncLabels.contains(_selectedNcCategory)) {
-                            ncLabels.add(_selectedNcCategory!);
-                          }
-                          return DropdownButtonFormField<String?>(
-                            initialValue: _selectedNcCategory,
-                            isExpanded: true,
-                            decoration: InputDecoration(
-                              labelText: 'Select NC Category (Optional)',
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: BorderSide(color: isDark ? Colors.white24 : const Color(0xFFCBD5E1)),
-                              ),
-                              filled: true,
-                              fillColor: isDark ? Colors.black26 : const Color(0xFFF8FAFC),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            ),
-                            items: [
-                              const DropdownMenuItem<String?>(
-                                value: null,
-                                child: Text('None / Select later'),
-                              ),
-                              ...ncLabels.map((cat) => DropdownMenuItem<String?>(
-                                    value: cat,
-                                    child: Text(cat, style: const TextStyle(fontSize: 13, fontFamily: 'Outfit')),
-                                  )),
-                            ],
-                            onChanged: (val) {
-                              String? matchedId;
-                              if (val != null) {
-                                final found = _ncCategories.cast<Map<String, String>?>().firstWhere(
-                                  (c) => c != null && c['label'] == val,
-                                  orElse: () => null,
-                                );
-                                matchedId = (found?['id']?.isNotEmpty == true) ? found!['id'] : null;
-                              }
-                              setState(() {
-                                _selectedNcCategory = val;
-                                _selectedNcCategoryId = matchedId;
-                              });
-                              _autoSyncExistingNc();
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
 
                   // Card 6: Inline Closure During Audit (Matches AuditTaskScreen)
                   if (_status == 'Not OK' || _isCorrected) ...[

@@ -60,6 +60,7 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
+            - Removed NC Category UI, Firestore reads, and writes from Add New Checkpoint and Audit Task screens (keeping Add New NC and Closure During Audit intact)
             - Removed Root Cause UI, Firestore reads, and writes from Add New Checkpoint and Audit Task closure screens
             - Renamed Statistics bottom tab to NC Review and embedded the full Auditor/Manager NC Review queue and workflow with a live pending count badge
             - Replaced default workspace and OMS loading spinners with custom animated Renom wind-turbine loader

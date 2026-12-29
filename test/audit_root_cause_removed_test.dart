@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets(
-    'TaskPageItem hides Root Cause UI and never writes root_cause keys even with legacy answer data',
+    'TaskPageItem hides Root Cause and NC Category UI and never writes their keys even with legacy answer data',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = const Size(412, 915);
@@ -38,6 +38,8 @@ void main() {
                   'closure_remark': 'Tightened bolt',
                   'root_cause': 'Legacy RC',
                   'root_cause_id': 'rc_1',
+                  'nc_category': 'Legacy NC Cat',
+                  'nc_category_id': 'nc_1',
                 },
                 onAnswerChanged: (key, value, {bool shouldSetState = true}) {
                   recordedUpdates[key] = value;
@@ -55,6 +57,8 @@ void main() {
 
       expect(find.text('Root Cause'), findsNothing);
       expect(find.text('Select Root Cause'), findsNothing);
+      expect(find.text('NC Category'), findsNothing);
+      expect(find.text('Select NC Category (Optional)'), findsNothing);
       expect(find.text('None / Select later'), findsNothing);
 
       final closureField = find.widgetWithText(TextField, 'How was it fixed?');
@@ -67,6 +71,8 @@ void main() {
       expect(recordedUpdates['closure_remark'], 'Re-torqued bolt to spec');
       expect(recordedUpdates.containsKey('root_cause'), isFalse);
       expect(recordedUpdates.containsKey('root_cause_id'), isFalse);
+      expect(recordedUpdates.containsKey('nc_category'), isFalse);
+      expect(recordedUpdates.containsKey('nc_category_id'), isFalse);
     },
   );
 }
