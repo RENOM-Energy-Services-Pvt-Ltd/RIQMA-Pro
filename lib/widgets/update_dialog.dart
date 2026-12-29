@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/app_update_service.dart';
+import 'renom_loading_indicator.dart';
 
 class UpdateDialog extends StatefulWidget {
   final AppUpdateInfo updateInfo;
@@ -516,13 +517,10 @@ class _UpdateDialogState extends State<UpdateDialog> with WidgetsBindingObserver
                     elevation: 0,
                   ),
                   child: _isInstalling
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                          ),
+                      ? const RenomLoadingIndicator(
+                          size: 20,
+                          primaryColor: Colors.white,
+                          accentColor: Colors.white70,
                         )
                       : Text(
                           _needsPermission

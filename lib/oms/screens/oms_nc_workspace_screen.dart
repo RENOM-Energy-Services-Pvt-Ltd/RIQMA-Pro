@@ -9,6 +9,7 @@ import '../../screens/audit_task_screen.dart' show FastPageScrollPhysics;
 import '../../services/photo_capture_service.dart';
 import '../../widgets/network_stability_dialog.dart';
 import '../../widgets/photo_viewer_dialog.dart';
+import '../../widgets/renom_loading_indicator.dart';
 import '../models/oms_nc_item.dart';
 import '../models/oms_user_profile.dart';
 import '../services/oms_closure_draft_manager.dart';
@@ -77,6 +78,16 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
     if (_isPageScrolling.value || _isSubmitting) return;
     if (_currentPage > 0) {
       _pageController.previousPage(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _nextPage() {
+    if (_isPageScrolling.value || _isSubmitting) return;
+    if (_currentPage < _items.length - 1) {
+      _pageController.nextPage(
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutCubic,
       );
@@ -212,6 +223,8 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
                       context,
                       stage: currentItem.stage,
                       history: currentItem.workflowHistory,
+                      requiresManagerApproval:
+                          currentItem.requiresManagerApproval,
                     ),
                     borderRadius: BorderRadius.circular(10),
                     child: Container(
@@ -314,91 +327,155 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
           child: SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
-              child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              if (_currentPage > 0)
-                TextButton.icon(
-                  onPressed: _previousPage,
-                  icon: const Icon(Icons.arrow_back, color: Colors.grey),
-                  label: const Text(
-                    'Previous',
-                    style: TextStyle(color: Colors.grey),
-                  ),
-                )
-              else
-                const SizedBox(width: 84),
-
-              // Counter Pill (01/12)
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1A237E).withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: const Color(0xFF1A237E).withValues(alpha: 0.18),
-                  ),
-                ),
-                child: Text(
-                  '${(_currentPage + 1).toString().padLeft(2, '0')}/${_items.length.toString().padLeft(2, '0')}',
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF1A237E),
-                    letterSpacing: 1.2,
-                  ),
-                ),
-              ),
-
-              Container(
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF00E5FF), Color(0xFF00897B)],
-                  ),
-                  borderRadius: BorderRadius.circular(30),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF00E5FF).withValues(alpha: 0.3),
-                      blurRadius: 8,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: ElevatedButton(
-                  onPressed: _isSubmitting ? null : _handlePrimaryAction,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.transparent,
-                    shadowColor: Colors.transparent,
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 12,
+                      horizontal: 12,
+                      vertical: 3,
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(30),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1A237E).withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFF1A237E).withValues(alpha: 0.18),
+                      ),
+                    ),
+                    child: Text(
+                      '${(_currentPage + 1).toString().padLeft(2, '0')}/${_items.length.toString().padLeft(2, '0')}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF1A237E),
+                        letterSpacing: 1.0,
+                      ),
                     ),
                   ),
-                  child: _isSubmitting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : Text(
-                          ctaLabel,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14.5,
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            onPressed: (_currentPage > 0 && !_isSubmitting)
+                                ? _previousPage
+                                : null,
+                            icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                            label: const Text(
+                              'Previous',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(24),
+                              ),
+                            ),
                           ),
                         ),
-                ),
-              ),
-            ],
+                      ),
+                      if (canAct) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF00E5FF), Color(0xFF00897B)],
+                            ),
+                            borderRadius: BorderRadius.circular(26),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF00E5FF)
+                                    .withValues(alpha: 0.28),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: ElevatedButton(
+                            onPressed:
+                                _isSubmitting ? null : _handlePrimaryAction,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.transparent,
+                              shadowColor: Colors.transparent,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 22,
+                                vertical: 11,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(26),
+                              ),
+                            ),
+                            child: _isSubmitting
+                                ? const RenomLoadingIndicator(
+                                    size: 18,
+                                    primaryColor: Colors.white,
+                                    accentColor: Colors.white70,
+                                  )
+                                : Text(
+                                    ctaLabel,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: OutlinedButton(
+                            onPressed: _isSubmitting
+                                ? null
+                                : (!canAct && _currentPage >= _items.length - 1
+                                    ? () => Navigator.of(context).pop(true)
+                                    : (_currentPage < _items.length - 1
+                                        ? _nextPage
+                                        : null)),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(24),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  (!canAct && _currentPage >= _items.length - 1)
+                                      ? 'Done'
+                                      : 'Next',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (canAct || _currentPage < _items.length - 1)
+                                  const Icon(Icons.chevron_right_rounded, size: 18),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
@@ -412,9 +489,9 @@ class _OmsNcWorkspaceScreenState extends State<OmsNcWorkspaceScreen> {
       return _currentPage == _items.length - 1 ? 'Done' : 'Next';
     }
     if (widget.userProfile.isSiteEngineer) {
-      return 'Submit Closure';
+      return 'Submit';
     }
-    return 'Submit Decision';
+    return 'Submit';
   }
 }
 
@@ -673,8 +750,11 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
           remark: remark,
           reworkTarget: _reworkTarget,
         );
-        nextStage =
-            approve ? NcWorkflowStage.pendingManager : _reworkTarget.targetStage;
+        nextStage = approve
+            ? (item.requiresManagerApproval
+                ? NcWorkflowStage.pendingManager
+                : NcWorkflowStage.closedApproved)
+            : _reworkTarget.targetStage;
       } else {
         await OmsNcRepository.instance.reviewByManager(
           item: item,
@@ -691,7 +771,9 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
       final successText = approve
           ? (profile.isManager
               ? 'NC Final Approved and cycle completed'
-              : 'Approved and forwarded to next stage')
+              : (profile.isAuditor && !item.requiresManagerApproval
+                  ? 'NC Approved & Closed (${item.severity})'
+                  : 'Approved and forwarded to next stage'))
           : 'Returned for rework';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -777,6 +859,12 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
                         Icons.category_outlined,
                         item.ncCategory,
                         const Color(0xFF0284C7),
+                      ),
+                    if (item.effectiveClosureDate != null)
+                      _buildMetaPill(
+                        Icons.event_available_rounded,
+                        'Closed: ${DateFormat('dd MMM yyyy').format(item.effectiveClosureDate!)}',
+                        const Color(0xFF15803D),
                       ),
                     if (item.assignedEngineerName.isNotEmpty)
                       _buildMetaPill(
@@ -1067,10 +1155,15 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'Proof of Correction Photos *',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            const Expanded(
+              child: Text(
+                'Proof of Correction Photos *',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
             ),
+            const SizedBox(width: 8),
             Text(
               '${_closurePhotos.length}/3 Attached',
               style: TextStyle(
@@ -1249,6 +1342,13 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
             ),
             const SizedBox(height: 8),
           ],
+          if (item.effectiveClosureDate != null) ...[
+            _buildInfoRow(
+              'NC Closure Date',
+              DateFormat('dd MMM yyyy').format(item.effectiveClosureDate!),
+            ),
+            const SizedBox(height: 8),
+          ],
           _buildInfoRow('Action Taken', item.closureRemark),
           const SizedBox(height: 12),
           OmsBeforeAfterStrip(
@@ -1301,7 +1401,9 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
     if (profile.isSiteIncharge) {
       approveLabel = 'Approve to Auditor';
     } else if (profile.isAuditor) {
-      approveLabel = 'Verify to Manager';
+      approveLabel = widget.item.requiresManagerApproval
+          ? 'Verify to Manager'
+          : 'Approve & Close NC';
     } else {
       approveLabel = 'Final Approve';
     }
@@ -1311,6 +1413,27 @@ class _NcWorkspacePageState extends State<_NcWorkspacePage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (profile.isAuditor && !widget.item.requiresManagerApproval) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: const Color(0xFF00897B).withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: const Color(0xFF00897B).withValues(alpha: 0.3),
+              ),
+            ),
+            child: Text(
+              '${widget.item.severity} closures are approved & closed directly by Auditor (no Manager step required).',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF00695C),
+              ),
+            ),
+          ),
+        ],
         Row(
           children: [
             Expanded(

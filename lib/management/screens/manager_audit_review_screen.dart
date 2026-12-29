@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -6,18 +9,30 @@ import '../../core/auth/user_session_provider.dart';
 import '../../core/design/app_design_tokens.dart';
 import '../../core/design/clean_widgets.dart';
 import '../../widgets/photo_viewer_dialog.dart';
+import '../../widgets/renom_loading_indicator.dart';
 import '../services/manager_audit_service.dart';
+import '../services/manager_mis_sync_service.dart';
 
 enum _TaskViewFilter {
   ncsOnly,
+  openNcs,
   onSpotClosed,
-  ok,
-  na,
-  all,
+  isMarked,
 }
 
-/// Mobile-optimized audit inspection screen with Approve, Send for Correction,
-/// per-task flagging, score preview, and MIS sync on approval.
+class _IsSeverityDialogResult {
+  final bool isMarked;
+  final String isNote;
+
+  const _IsSeverityDialogResult({
+    required this.isMarked,
+    required this.isNote,
+  });
+}
+
+/// Mobile-optimized audit inspection screen with inline Manager editing
+/// (Observation, NC Category, Root Cause, Severity), Manager-only IS marking,
+/// Approve, Send for Correction, live score preview, and MIS sync on approval.
 class ManagerAuditReviewScreen extends StatefulWidget {
   /// Audit submission to inspect.
   final AuditSubmissionItem item;
@@ -25,10 +40,22 @@ class ManagerAuditReviewScreen extends StatefulWidget {
   /// Active management session.
   final UserSession session;
 
+  /// Optional Firestore override for widget testing.
+  final FirebaseFirestore? firestoreOverride;
+
+  /// Optional override controlling IS button visibility in tests.
+  final bool? canAccessIsSeverityOverride;
+
+  /// Optional override supplying dropdown catalogs in tests.
+  final MasterReviewOptions? masterOptionsOverride;
+
   /// Creates a [ManagerAuditReviewScreen].
   const ManagerAuditReviewScreen({
     required this.item,
     required this.session,
+    this.firestoreOverride,
+    this.canAccessIsSeverityOverride,
+    this.masterOptionsOverride,
     super.key,
   });
 
@@ -46,10 +73,31 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     'Closure proof unclear',
   ];
 
+  static const List<String> _severityOptions = <String>['CF', 'MCF', 'Aobs'];
+
   _TaskViewFilter _taskFilter = _TaskViewFilter.ncsOnly;
   String? _selectedCategory;
   bool _detailsExpanded = false;
   bool _isSubmitting = false;
+
+  // Manager-only IS severity state
+  bool _canAccessIsSeverity = false;
+  final Map<String, ({bool isMarked, String isNote, String isMarkedBy})>
+      _localIsState =
+      <String, ({bool isMarked, String isNote, String isMarkedBy})>{};
+  final Set<String> _togglingIsKeys = <String>{};
+
+  // Master dropdown catalogs
+  List<NcCategoryOption> _ncCategories = const <NcCategoryOption>[];
+  List<RootCauseOption> _rootCauses = const <RootCauseOption>[];
+
+  // Inline editable state per task key
+  final Map<String, ManagerTaskEdit> _taskEdits = <String, ManagerTaskEdit>{};
+  final Map<String, TextEditingController> _obsControllers =
+      <String, TextEditingController>{};
+  final Map<String, FocusNode> _obsFocusNodes = <String, FocusNode>{};
+  final Map<String, Timer> _obsDebounceTimers = <String, Timer>{};
+  final Map<String, String> _taskSaveStatus = <String, String>{};
 
   /// Local overrides before final Approve / Correction decision.
   final Map<String, ({String status, String remarks})> _pendingTaskMarks =
@@ -64,6 +112,122 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     return false;
   }
 
+  bool get _canEditTasks => _canDecide ||
+      widget.session.role == AppUserRole.admin ||
+      widget.session.role == AppUserRole.superadmin ||
+      widget.session.role == AppUserRole.manager;
+
+  bool get _isAlreadyApproved => widget.item.bucket == AuditReviewBucket.approved;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final t in widget.item.tasks) {
+      if (t.isNotOk) {
+        _localIsState[t.key] = (
+          isMarked: t.isMarked,
+          isNote: t.isNote,
+          isMarkedBy: t.isMarkedBy,
+        );
+      }
+    }
+    if (widget.canAccessIsSeverityOverride != null) {
+      _canAccessIsSeverity = widget.canAccessIsSeverityOverride!;
+    } else {
+      unawaited(_loadIsAccess());
+    }
+    if (widget.masterOptionsOverride != null) {
+      _ncCategories = widget.masterOptionsOverride!.ncCategories;
+      _rootCauses = widget.masterOptionsOverride!.rootCauses;
+    } else {
+      unawaited(_loadMasterOptions());
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final timer in _obsDebounceTimers.values) {
+      timer.cancel();
+    }
+    for (final ctrl in _obsControllers.values) {
+      ctrl.dispose();
+    }
+    for (final node in _obsFocusNodes.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _loadIsAccess() async {
+    final allowed = await ManagerAuditService.instance.canUserAccessIsSeverity(
+      role: widget.session.role,
+      email: widget.session.email,
+      firestore: widget.firestoreOverride,
+    );
+    if (mounted) {
+      setState(() => _canAccessIsSeverity = allowed);
+    }
+  }
+
+  Future<void> _loadMasterOptions() async {
+    final options = await ManagerAuditService.instance.loadMasterReviewOptions(
+      firestore: widget.firestoreOverride,
+    );
+    if (mounted) {
+      setState(() {
+        _ncCategories = options.ncCategories;
+        _rootCauses = options.rootCauses;
+      });
+    }
+  }
+
+  TextEditingController _obsControllerFor(AuditTaskEntry task) {
+    return _obsControllers.putIfAbsent(
+      task.key,
+      () => TextEditingController(text: _effectiveObservation(task)),
+    );
+  }
+
+  FocusNode _obsFocusNodeFor(AuditTaskEntry task) {
+    return _obsFocusNodes.putIfAbsent(task.key, () {
+      final node = FocusNode();
+      node.addListener(() {
+        if (!node.hasFocus) {
+          _flushObservationSave(task.key);
+        }
+      });
+      return node;
+    });
+  }
+
+  String _effectiveObservation(AuditTaskEntry task) {
+    return _taskEdits[task.key]?.observation ?? task.observation;
+  }
+
+  String _effectiveSeverity(AuditTaskEntry task) {
+    final raw = _taskEdits[task.key]?.severity ?? task.severity;
+    return ManagerMisSyncService.normalizeSeverity(raw);
+  }
+
+  String _effectiveNcCategory(AuditTaskEntry task) {
+    return _taskEdits[task.key]?.ncCategory ?? task.ncCategory;
+  }
+
+  String _effectiveRootCause(AuditTaskEntry task) {
+    return _taskEdits[task.key]?.rootCause ?? task.rootCause;
+  }
+
+  ({bool isMarked, String isNote, String isMarkedBy}) _effectiveIs(
+    AuditTaskEntry task,
+  ) {
+    return _localIsState[task.key] ??
+        (
+          isMarked: task.isMarked,
+          isNote: task.isNote,
+          isMarkedBy: task.isMarkedBy,
+        );
+  }
+
   ({String? status, String? remarks}) _effectiveTaskMark(AuditTaskEntry task) {
     final pending = _pendingTaskMarks[task.key];
     if (pending != null) {
@@ -72,35 +236,241 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     return (status: task.adminStatus, remarks: task.adminRemarks);
   }
 
+  AuditScoreSummary _computeLiveScoreSummary() {
+    final rawAuditData = widget.item.raw['audit_data'];
+    final auditDataCopy = <String, dynamic>{};
+    if (rawAuditData is Map) {
+      rawAuditData.forEach((k, v) {
+        if (v is Map) {
+          final taskMap = Map<String, dynamic>.from(v);
+          final edit = _taskEdits[k.toString()];
+          if (edit != null) {
+            if (edit.severity != null) {
+              taskMap['severity'] = edit.severity;
+              taskMap['sub_status'] = edit.severity;
+            }
+            if (edit.ncCategory != null) {
+              taskMap['nc_category'] = edit.ncCategory;
+            }
+            if (edit.ncCategoryId != null) {
+              taskMap['nc_category_id'] = edit.ncCategoryId;
+            }
+            if (edit.rootCause != null) {
+              taskMap['root_cause'] = edit.rootCause;
+            }
+            if (edit.observation != null) {
+              taskMap['observation'] = edit.observation;
+            }
+          }
+          auditDataCopy[k.toString()] = taskMap;
+        }
+      });
+    } else {
+      return widget.item.scoreSummary;
+    }
+
+    final workmanMap = <String, bool>{
+      for (final cat in _ncCategories) ...{
+        if (cat.id.isNotEmpty) cat.id.toLowerCase(): cat.isWorkmanPenalty,
+        if (cat.name.isNotEmpty) cat.name.toLowerCase(): cat.isWorkmanPenalty,
+      },
+    };
+
+    return ManagerMisSyncService.computeScoreSummary(
+      auditData: auditDataCopy,
+      workmanPenaltyByNcCategory: workmanMap,
+    );
+  }
+
+  void _onObservationChanged(AuditTaskEntry task, String value) {
+    final prev = _taskEdits[task.key] ?? const ManagerTaskEdit();
+    _taskEdits[task.key] = prev.copyWith(observation: value);
+    _obsDebounceTimers[task.key]?.cancel();
+    setState(() => _taskSaveStatus[task.key] = 'editing');
+    _obsDebounceTimers[task.key] = Timer(
+      const Duration(milliseconds: 700),
+      () => _persistTaskEdit(task.key, observation: value),
+    );
+  }
+
+  void _flushObservationSave(String taskKey) {
+    final timer = _obsDebounceTimers.remove(taskKey);
+    if (timer != null && timer.isActive) {
+      timer.cancel();
+      final obs = _obsControllers[taskKey]?.text;
+      if (obs != null) {
+        unawaited(_persistTaskEdit(taskKey, observation: obs));
+      }
+    }
+  }
+
+  void _flushAllPendingObservations() {
+    final keys = List<String>.from(_obsDebounceTimers.keys);
+    for (final k in keys) {
+      _flushObservationSave(k);
+    }
+  }
+
+  Future<void> _persistTaskEdit(
+    String taskKey, {
+    String? observation,
+    String? severity,
+    String? ncCategory,
+    String? ncCategoryId,
+    String? rootCause,
+    String? rootCauseId,
+  }) async {
+    if (!mounted) return;
+    setState(() => _taskSaveStatus[taskKey] = 'saving');
+    try {
+      await ManagerAuditService.instance.updateTaskDetails(
+        auditId: widget.item.id,
+        taskKey: taskKey,
+        observation: observation,
+        severity: severity,
+        ncCategory: ncCategory,
+        ncCategoryId: ncCategoryId,
+        rootCause: rootCause,
+        rootCauseId: rootCauseId,
+        alsoSyncApprovedNc: _isAlreadyApproved,
+        firestore: widget.firestoreOverride,
+      );
+      if (mounted) {
+        setState(() => _taskSaveStatus[taskKey] = 'saved');
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _taskSaveStatus[taskKey] = 'error');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to save change: $e'),
+            backgroundColor: Colors.red[800],
+          ),
+        );
+      }
+    }
+  }
+
+  ({Color fg, Color bg, Color border}) _severityColors(
+    BuildContext context,
+    String severity,
+  ) {
+    switch (ManagerMisSyncService.normalizeSeverity(severity)) {
+      case 'CF':
+        return AppDesignTokens.badgeColors(context, CleanBadgeTone.cf);
+      case 'MCF':
+        return AppDesignTokens.badgeColors(context, CleanBadgeTone.mcf);
+      default:
+        return AppDesignTokens.badgeColors(context, CleanBadgeTone.aobs);
+    }
+  }
+
+  Future<void> _handleToggleIsSeverity(AuditTaskEntry task) async {
+    if (!_canAccessIsSeverity || _togglingIsKeys.contains(task.key)) return;
+    final current = _effectiveIs(task);
+    final result = await _showIsSeverityDialog(
+      currentIsMarked: current.isMarked,
+      currentIsNote: current.isNote,
+    );
+    if (result == null || !mounted) return;
+
+    final previous = current;
+    final actorName = widget.session.name.trim().isNotEmpty
+        ? widget.session.name.trim()
+        : widget.session.email.trim();
+
+    setState(() {
+      _togglingIsKeys.add(task.key);
+      _localIsState[task.key] = (
+        isMarked: result.isMarked,
+        isNote: result.isMarked ? result.isNote.trim() : '',
+        isMarkedBy: result.isMarked ? actorName : '',
+      );
+    });
+
+    try {
+      await ManagerAuditService.instance.toggleTaskIsSeverity(
+        auditId: widget.item.id,
+        taskKey: task.key,
+        isMarked: result.isMarked,
+        isNote: result.isNote,
+        actor: widget.session,
+        firestore: widget.firestoreOverride,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.isMarked
+                ? 'Task marked as IS severity.'
+                : 'IS severity removed from task.',
+          ),
+          backgroundColor: result.isMarked
+              ? const Color(0xFFBE123C)
+              : AppDesignTokens.primaryTeal,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _localIsState[task.key] = previous);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to update IS severity: $e'),
+          backgroundColor: Colors.red[800],
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _togglingIsKeys.remove(task.key));
+      }
+    }
+  }
+
+  Future<_IsSeverityDialogResult?> _showIsSeverityDialog({
+    required bool currentIsMarked,
+    required String currentIsNote,
+  }) {
+    return showDialog<_IsSeverityDialogResult>(
+      context: context,
+      builder: (_) => _IsSeverityDialog(
+        currentIsMarked: currentIsMarked,
+        currentIsNote: currentIsNote,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final liveSummary = _computeLiveScoreSummary();
 
-    final categories = item.tasks
+    // Only show Not OK (NC) points — OK and N/A are hidden completely.
+    final ncTasks = item.tasks.where((t) => t.isNotOk).toList();
+    final categories = ncTasks
         .map((t) => t.mainCategory)
         .where((c) => c.isNotEmpty)
         .toSet()
         .toList()
       ..sort();
 
-    final filteredTasks = item.tasks.where((t) {
+    final filteredTasks = ncTasks.where((t) {
       if (_selectedCategory != null && t.mainCategory != _selectedCategory) {
         return false;
       }
       switch (_taskFilter) {
         case _TaskViewFilter.ncsOnly:
-          return t.isNotOk;
-        case _TaskViewFilter.onSpotClosed:
-          return t.isNotOk && t.isCorrected;
-        case _TaskViewFilter.ok:
-          return t.isOk;
-        case _TaskViewFilter.na:
-          return t.isNa;
-        case _TaskViewFilter.all:
           return true;
+        case _TaskViewFilter.openNcs:
+          return !t.isCorrected;
+        case _TaskViewFilter.onSpotClosed:
+          return t.isCorrected;
+        case _TaskViewFilter.isMarked:
+          return _effectiveIs(t).isMarked;
       }
     }).toList();
+
+    final isMarkedCount = ncTasks.where((t) => _effectiveIs(t).isMarked).length;
 
     return Scaffold(
       backgroundColor: AppDesignTokens.canvas(context),
@@ -111,9 +481,8 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
           decoration: AppDesignTokens.appBarDecoration(context),
         ),
         foregroundColor: AppDesignTokens.primaryText(context),
-        systemOverlayStyle: isDark
-            ? SystemUiOverlayStyle.light
-            : SystemUiOverlayStyle.dark,
+        systemOverlayStyle:
+            isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: _isSubmitting ? null : () => Navigator.pop(context),
@@ -155,27 +524,27 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
               children: [
-                _buildSummaryHeaderCard(context),
+                _buildSummaryHeaderCard(context, liveSummary),
                 const SizedBox(height: 14),
                 if (item.managerComment.isNotEmpty) ...[
                   _buildManagerCommentBanner(context, item.managerComment),
                   const SizedBox(height: 14),
                 ],
-                _buildTaskFilterStrip(context, categories),
+                _buildTaskFilterStrip(context, categories, isMarkedCount),
                 const SizedBox(height: 12),
                 CleanSectionHeader(
-                  title: 'Checkpoints',
+                  title: 'NC Checkpoints',
                   trailingText: '${filteredTasks.length} shown',
                 ),
                 const SizedBox(height: 10),
                 if (filteredTasks.isEmpty)
-                  const CleanEmptyState(title: 'No matching checkpoints')
+                  const CleanEmptyState(title: 'No matching NC checkpoints')
                 else
                   ...filteredTasks.map((t) => _buildTaskCard(context, t)),
               ],
             ),
           ),
-          _buildBottomActionBar(context),
+          _buildBottomActionBar(context, liveSummary),
         ],
       ),
     );
@@ -210,9 +579,11 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     }
   }
 
-  Widget _buildSummaryHeaderCard(BuildContext context) {
+  Widget _buildSummaryHeaderCard(
+    BuildContext context,
+    AuditScoreSummary summary,
+  ) {
     final item = widget.item;
-    final summary = item.scoreSummary;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -300,16 +671,6 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
             runSpacing: 8,
             children: [
               CleanStatusPill(
-                label: 'Total ${summary.totalTasks}',
-                tone: CleanBadgeTone.neutral,
-                compact: true,
-              ),
-              CleanStatusPill(
-                label: 'OK ${summary.okCount}',
-                tone: CleanBadgeTone.approved,
-                compact: true,
-              ),
-              CleanStatusPill(
                 label: 'Open NC ${summary.openNcCount}',
                 tone: summary.openNcCount > 0
                     ? CleanBadgeTone.cf
@@ -373,7 +734,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                 CleanKeyValue(label: 'Customer', value: item.customerName),
                 CleanKeyValue(
                   label: 'WTG Rating',
-                  value: item.ratingKw.isNotEmpty ? '${item.ratingKw} kW' : '-',
+                  value: item.ratingKw.isNotEmpty ? item.ratingKw : '-',
                 ),
                 CleanKeyValue(
                   label: 'Maintenance Type',
@@ -450,13 +811,14 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
   Widget _buildTaskFilterStrip(
     BuildContext context,
     List<String> categories,
+    int isMarkedCount,
   ) {
     final filterLabels = <(_TaskViewFilter, String)>[
-      (_TaskViewFilter.ncsOnly, 'NCs Only'),
+      (_TaskViewFilter.ncsOnly, 'All NCs'),
+      (_TaskViewFilter.openNcs, 'Open NCs'),
       (_TaskViewFilter.onSpotClosed, 'Closure During Audit'),
-      (_TaskViewFilter.ok, 'OK'),
-      (_TaskViewFilter.na, 'N/A'),
-      (_TaskViewFilter.all, 'All'),
+      if (_canAccessIsSeverity)
+        (_TaskViewFilter.isMarked, 'IS Marked ($isMarkedCount)'),
     ];
 
     return Column(
@@ -472,6 +834,9 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                   context: context,
                   label: filterLabels[i].$2,
                   selected: _taskFilter == filterLabels[i].$1,
+                  accentColor: filterLabels[i].$1 == _TaskViewFilter.isMarked
+                      ? const Color(0xFFBE123C)
+                      : null,
                   onTap: () =>
                       setState(() => _taskFilter = filterLabels[i].$1),
                 ),
@@ -504,8 +869,9 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     required String label,
     required bool selected,
     required VoidCallback onTap,
+    Color? accentColor,
   }) {
-    final brand = AppDesignTokens.brandColor(context);
+    final brand = accentColor ?? AppDesignTokens.brandColor(context);
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -524,7 +890,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
             fontWeight: FontWeight.w700,
             color: selected
                 ? Colors.white
-                : AppDesignTokens.primaryText(context),
+                : (accentColor ?? AppDesignTokens.primaryText(context)),
           ),
         ),
       ),
@@ -593,44 +959,47 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     final mark = _effectiveTaskMark(task);
     final isFlagged = mark.status?.toLowerCase() == 'correction';
     final isAccepted = mark.status?.toLowerCase() == 'approved';
-
-    final CleanBadgeTone statusTone;
-    final String statusLabel;
-    if (task.isNotOk) {
-      statusLabel = task.severity.isNotEmpty ? task.severity : 'Not OK';
-      if (statusLabel == 'CF') {
-        statusTone = CleanBadgeTone.cf;
-      } else if (statusLabel == 'MCF') {
-        statusTone = CleanBadgeTone.mcf;
-      } else {
-        statusTone = CleanBadgeTone.aobs;
-      }
-    } else if (task.isOk) {
-      statusLabel = 'OK';
-      statusTone = CleanBadgeTone.approved;
-    } else {
-      statusLabel = 'N/A';
-      statusTone = CleanBadgeTone.neutral;
-    }
+    final sev = _effectiveSeverity(task);
+    final sevColors = _severityColors(context, sev);
+    final isState = _effectiveIs(task);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isAccent = isDark ? const Color(0xFFFB7185) : const Color(0xFFBE123C);
+    final saveState = _taskSaveStatus[task.key];
 
     final borderColor = isFlagged
         ? AppDesignTokens.badgeColors(context, CleanBadgeTone.correction).fg
-        : AppDesignTokens.hairlineBorder(context);
+        : (isState.isMarked
+            ? isAccent.withValues(alpha: 0.7)
+            : AppDesignTokens.hairlineBorder(context));
+
+    final ncCategoryValue = _effectiveNcCategory(task);
+    final rootCauseValue = _effectiveRootCause(task);
+
+    final ncCatItems = <String>{
+      for (final c in _ncCategories) c.name,
+      if (ncCategoryValue.trim().isNotEmpty) ncCategoryValue.trim(),
+    }.toList();
+
+    final rcItems = <String>{
+      for (final r in _rootCauses) r.label,
+      if (rootCauseValue.trim().isNotEmpty) rootCauseValue.trim(),
+    }.toList();
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppDesignTokens.cardSurface(context),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: borderColor,
-          width: isFlagged ? 1.5 : 1,
+          width: (isFlagged || isState.isMarked) ? 1.5 : 1,
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Header row: Category + small Checkpoint + [IS] [Severity Dropdown]
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -643,52 +1012,262 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                           ? '${task.mainCategory} / ${task.subCategory}'
                           : task.mainCategory,
                       style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: AppDesignTokens.mutedText(context),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppDesignTokens.brandColor(context),
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 3),
+                    // Small Checkpoint font as requested
                     Text(
                       task.question,
                       style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
                         height: 1.3,
-                        color: AppDesignTokens.primaryText(context),
+                        color: AppDesignTokens.mutedText(context),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
-              CleanStatusPill(
-                label: statusLabel,
-                tone: statusTone,
-                compact: true,
+              const SizedBox(width: 8),
+              // IS button to the LEFT of Severity dropdown
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_canAccessIsSeverity) ...[
+                    _buildIsToggleButton(
+                      context: context,
+                      task: task,
+                      isMarked: isState.isMarked,
+                      isLoading: _togglingIsKeys.contains(task.key),
+                      accent: isAccent,
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  _buildSeverityDropdown(
+                    context: context,
+                    task: task,
+                    currentSeverity: sev,
+                    colors: sevColors,
+                  ),
+                ],
               ),
             ],
           ),
-          if (task.observation.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            _buildTextBlock(context, 'Observation', task.observation),
-          ],
-          if (task.remarks.isNotEmpty) ...[
+
+          if (isState.isMarked && isState.isNote.isNotEmpty) ...[
             const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: isAccent.withValues(alpha: isDark ? 0.16 : 0.08),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: isAccent.withValues(alpha: 0.35)),
+              ),
+              child: Text(
+                'IS Note: ${isState.isNote}',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: isAccent,
+                ),
+              ),
+            ),
+          ],
+
+          // Big, Bordered, Fully Editable Observation
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Text(
+                'OBSERVATION',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                  color: AppDesignTokens.mutedText(context),
+                ),
+              ),
+              const Spacer(),
+              if (saveState == 'saving')
+                const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    RenomLoadingIndicator(size: 12),
+                    SizedBox(width: 4),
+                    Text(
+                      'Saving...',
+                      style: TextStyle(fontSize: 10.5, color: Colors.grey),
+                    ),
+                  ],
+                )
+              else if (saveState == 'saved')
+                const Text(
+                  'Saved',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF059669),
+                  ),
+                )
+              else if (saveState == 'error')
+                const Text(
+                  'Save failed',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFDC2626),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          TextField(
+            key: ValueKey('obs_${task.key}'),
+            controller: _obsControllerFor(task),
+            focusNode: _obsFocusNodeFor(task),
+            readOnly: !_canEditTasks || _isSubmitting,
+            minLines: 2,
+            maxLines: null,
+            style: TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w700,
+              height: 1.35,
+              color: AppDesignTokens.primaryText(context),
+            ),
+            onChanged: (val) => _onObservationChanged(task, val),
+            decoration: InputDecoration(
+              hintText: 'Enter observation...',
+              hintStyle: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+                color: AppDesignTokens.mutedText(context),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+              filled: true,
+              fillColor: AppDesignTokens.subtleSurface(context)
+                  .withValues(alpha: 0.55),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(
+                  color: AppDesignTokens.hairlineBorder(context),
+                  width: 1.2,
+                ),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(
+                  color: AppDesignTokens.primaryText(context)
+                      .withValues(alpha: 0.22),
+                  width: 1.2,
+                ),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(
+                  color: AppDesignTokens.brandColor(context),
+                  width: 1.8,
+                ),
+              ),
+            ),
+          ),
+
+          if (task.remarks.isNotEmpty) ...[
+            const SizedBox(height: 10),
             _buildTextBlock(context, 'Auditor Remarks', task.remarks),
           ],
-          if (task.rootCause.isNotEmpty ||
-              task.actionPlan.isNotEmpty ||
-              task.ncCategory.isNotEmpty ||
+
+          // Editable NC Category & Root Cause dropdowns
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _buildEditableDropdownField(
+                  context: context,
+                  key: ValueKey('nc_cat_${task.key}'),
+                  label: 'NC Category',
+                  value: ncCategoryValue.trim().isNotEmpty
+                      ? ncCategoryValue.trim()
+                      : null,
+                  items: ncCatItems,
+                  enabled: _canEditTasks && !_isSubmitting,
+                  onChanged: (selected) {
+                    if (selected == null) return;
+                    final matched = _ncCategories.where(
+                      (c) => c.name == selected,
+                    );
+                    final catId = matched.isNotEmpty ? matched.first.id : '';
+                    setState(() {
+                      final prev =
+                          _taskEdits[task.key] ?? const ManagerTaskEdit();
+                      _taskEdits[task.key] = prev.copyWith(
+                        ncCategory: selected,
+                        ncCategoryId: catId,
+                      );
+                    });
+                    unawaited(
+                      _persistTaskEdit(
+                        task.key,
+                        ncCategory: selected,
+                        ncCategoryId: catId,
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildEditableDropdownField(
+                  context: context,
+                  key: ValueKey('root_cause_${task.key}'),
+                  label: 'Root Cause',
+                  value: rootCauseValue.trim().isNotEmpty
+                      ? rootCauseValue.trim()
+                      : null,
+                  items: rcItems,
+                  enabled: _canEditTasks && !_isSubmitting,
+                  onChanged: (selected) {
+                    if (selected == null) return;
+                    final matched = _rootCauses.where(
+                      (r) => r.label == selected,
+                    );
+                    final rcId = matched.isNotEmpty ? matched.first.id : '';
+                    setState(() {
+                      final prev =
+                          _taskEdits[task.key] ?? const ManagerTaskEdit();
+                      _taskEdits[task.key] = prev.copyWith(
+                        rootCause: selected,
+                        rootCauseId: rcId,
+                      );
+                    });
+                    unawaited(
+                      _persistTaskEdit(
+                        task.key,
+                        rootCause: selected,
+                        rootCauseId: rcId,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+
+          if (task.actionPlan.isNotEmpty ||
+              task.targetDate != null ||
+              task.piStatus.isNotEmpty ||
               task.piNumber.isNotEmpty) ...[
             const SizedBox(height: 10),
             CleanKeyValueGrid(
               columns: 2,
               items: [
-                if (task.ncCategory.isNotEmpty)
-                  CleanKeyValue(label: 'NC Category', value: task.ncCategory),
-                if (task.rootCause.isNotEmpty)
-                  CleanKeyValue(label: 'Root Cause', value: task.rootCause),
                 if (task.actionPlan.isNotEmpty)
                   CleanKeyValue(label: 'Action Plan', value: task.actionPlan),
                 if (task.targetDate != null)
@@ -706,6 +1285,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
               ],
             ),
           ],
+
           if (task.photos.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(
@@ -720,6 +1300,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
             const SizedBox(height: 6),
             _buildPhotoStrip(context, task.photos),
           ],
+
           if (task.isCorrected) ...[
             const SizedBox(height: 12),
             Container(
@@ -782,12 +1363,13 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
               ),
             ),
           ],
+
           if (mark.status != null && mark.status!.isNotEmpty) ...[
             const SizedBox(height: 10),
             Row(
               children: [
                 CleanStatusPill(
-                  label: isFlagged ? 'Flagged for Correction' : 'Accepted',
+                  label: isFlagged ? 'Flagged' : 'Accepted',
                   tone: isFlagged
                       ? CleanBadgeTone.correction
                       : CleanBadgeTone.approved,
@@ -810,7 +1392,8 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
               ],
             ),
           ],
-          if (_canDecide && task.isNotOk) ...[
+
+          if (_canDecide) ...[
             const Divider(height: 20),
             Row(
               children: [
@@ -838,7 +1421,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                       ),
                     ),
                     child: Text(
-                      isFlagged ? 'Edit Flag' : 'Flag Correction',
+                      isFlagged ? 'Edit Flag' : 'Flag',
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -889,6 +1472,206 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildIsToggleButton({
+    required BuildContext context,
+    required AuditTaskEntry task,
+    required bool isMarked,
+    required bool isLoading,
+    required Color accent,
+  }) {
+    return Material(
+      color: isMarked ? accent : accent.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        key: ValueKey('is_btn_${task.key}'),
+        onTap: (_isSubmitting || isLoading)
+            ? null
+            : () => _handleToggleIsSeverity(task),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: isMarked ? accent : accent.withValues(alpha: 0.45),
+              width: 1.2,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: isLoading
+              ? RenomLoadingIndicator(
+                  size: 14,
+                  primaryColor: isMarked ? Colors.white : accent,
+                  accentColor: isMarked ? Colors.white70 : accent,
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.stop_circle_rounded,
+                      size: 13,
+                      color: isMarked ? Colors.white : accent,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      'IS',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: isMarked ? Colors.white : accent,
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSeverityDropdown({
+    required BuildContext context,
+    required AuditTaskEntry task,
+    required String currentSeverity,
+    required ({Color fg, Color bg, Color border}) colors,
+  }) {
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      decoration: BoxDecoration(
+        color: colors.bg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: colors.border, width: 1.2),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          key: ValueKey('sev_dd_${task.key}'),
+          value: _severityOptions.contains(currentSeverity)
+              ? currentSeverity
+              : 'Aobs',
+          isDense: true,
+          icon: Icon(
+            Icons.keyboard_arrow_down_rounded,
+            size: 16,
+            color: colors.fg,
+          ),
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            color: colors.fg,
+          ),
+          dropdownColor: AppDesignTokens.cardSurface(context),
+          items: _severityOptions.map((sev) {
+            final c = _severityColors(context, sev);
+            return DropdownMenuItem<String>(
+              value: sev,
+              child: Text(
+                sev,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: c.fg,
+                ),
+              ),
+            );
+          }).toList(),
+          onChanged: (!_canEditTasks || _isSubmitting)
+              ? null
+              : (selected) {
+                  if (selected == null || selected == currentSeverity) return;
+                  setState(() {
+                    final prev =
+                        _taskEdits[task.key] ?? const ManagerTaskEdit();
+                    _taskEdits[task.key] = prev.copyWith(severity: selected);
+                  });
+                  unawaited(_persistTaskEdit(task.key, severity: selected));
+                },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEditableDropdownField({
+    required BuildContext context,
+    required Key key,
+    required String label,
+    required String? value,
+    required List<String> items,
+    required bool enabled,
+    required ValueChanged<String?> onChanged,
+  }) {
+    final effectiveValue =
+        (value != null && items.contains(value)) ? value : null;
+
+    return DropdownButtonFormField<String>(
+      key: key,
+      initialValue: effectiveValue,
+      isExpanded: true,
+      style: TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+        color: AppDesignTokens.primaryText(context),
+      ),
+      dropdownColor: AppDesignTokens.cardSurface(context),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: AppDesignTokens.mutedText(context),
+        ),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 10,
+        ),
+        filled: true,
+        fillColor: AppDesignTokens.subtleSurface(context)
+            .withValues(alpha: 0.45),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(
+            color: AppDesignTokens.hairlineBorder(context),
+          ),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(
+            color: AppDesignTokens.primaryText(context).withValues(alpha: 0.2),
+          ),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(
+            color: AppDesignTokens.brandColor(context),
+            width: 1.5,
+          ),
+        ),
+      ),
+      hint: Text(
+        'Select $label',
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 12,
+          color: AppDesignTokens.mutedText(context),
+        ),
+      ),
+      items: items
+          .map(
+            (opt) => DropdownMenuItem<String>(
+              value: opt,
+              child: Text(
+                opt,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+          .toList(),
+      onChanged: enabled ? onChanged : null,
     );
   }
 
@@ -944,25 +1727,20 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                     color: AppDesignTokens.hairlineBorder(context),
                   ),
                 ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.network(
-                      url,
-                      fit: BoxFit.cover,
-                      cacheWidth: 240,
-                      filterQuality: FilterQuality.low,
-                      errorBuilder: (ctx, err, st) => Center(
-                        child: Text(
-                          'Image',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: AppDesignTokens.mutedText(context),
-                          ),
-                        ),
+                child: Image.network(
+                  url,
+                  fit: BoxFit.cover,
+                  cacheWidth: 240,
+                  filterQuality: FilterQuality.low,
+                  errorBuilder: (ctx, err, st) => Center(
+                    child: Text(
+                      'Image',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: AppDesignTokens.mutedText(context),
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -982,7 +1760,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: const Text(
-          'Flag Checkpoint for Correction',
+          'Flag Checkpoint',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         content: TextField(
@@ -1025,7 +1803,10 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     }
   }
 
-  Widget _buildBottomActionBar(BuildContext context) {
+  Widget _buildBottomActionBar(
+    BuildContext context,
+    AuditScoreSummary liveSummary,
+  ) {
     final item = widget.item;
     if (!_canDecide) {
       if (item.bucket != AuditReviewBucket.approved) {
@@ -1083,7 +1864,12 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: _isSubmitting ? null : _showCorrectionSheet,
+                  onPressed: _isSubmitting
+                      ? null
+                      : () {
+                          _flushAllPendingObservations();
+                          _showCorrectionSheet();
+                        },
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppDesignTokens.badgeColors(
                       context,
@@ -1111,7 +1897,10 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                 child: ElevatedButton(
                   onPressed: (_isSubmitting || hasFlaggedTasks)
                       ? null
-                      : _showApproveSheet,
+                      : () {
+                          _flushAllPendingObservations();
+                          _showApproveSheet(liveSummary);
+                        },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppDesignTokens.primaryTeal,
                     foregroundColor: Colors.white,
@@ -1124,13 +1913,10 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                     ),
                   ),
                   child: _isSubmitting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2.2,
-                          ),
+                      ? const RenomLoadingIndicator(
+                          size: 18,
+                          primaryColor: Colors.white,
+                          accentColor: Colors.white70,
                         )
                       : const Text(
                           'Approve Audit',
@@ -1171,81 +1957,81 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
                   MediaQuery.viewInsetsOf(ctx).bottom + 16,
                 ),
                 child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Send Audit for Correction',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: AppDesignTokens.primaryText(context),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Send Audit for Correction',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: AppDesignTokens.primaryText(context),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _quickCorrectionChips.map((chip) {
-                        return GestureDetector(
-                          onTap: () {
-                            final current = commentController.text.trim();
-                            commentController.text = current.isEmpty
-                                ? chip
-                                : '$current; $chip';
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _quickCorrectionChips.map((chip) {
+                          return GestureDetector(
+                            onTap: () {
+                              final current = commentController.text.trim();
+                              commentController.text = current.isEmpty
+                                  ? chip
+                                  : '$current; $chip';
+                              setSheetState(() => errorText = null);
+                            },
+                            child: CleanStatusPill(
+                              label: chip,
+                              tone: CleanBadgeTone.neutral,
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: commentController,
+                        maxLines: 3,
+                        onChanged: (_) {
+                          if (errorText != null) {
                             setSheetState(() => errorText = null);
-                          },
-                          child: CleanStatusPill(
-                            label: chip,
-                            tone: CleanBadgeTone.neutral,
+                          }
+                        },
+                        decoration: InputDecoration(
+                          labelText: 'Manager Correction Comment',
+                          errorText: errorText,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: commentController,
-                      maxLines: 3,
-                      onChanged: (_) {
-                        if (errorText != null) {
-                          setSheetState(() => errorText = null);
-                        }
-                      },
-                      decoration: InputDecoration(
-                        labelText: 'Manager Correction Comment',
-                        errorText: errorText,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: () {
-                        if (commentController.text.trim().isEmpty) {
-                          setSheetState(() {
-                            errorText = 'Please enter a correction comment.';
-                          });
-                          return;
-                        }
-                        Navigator.pop(sheetCtx, true);
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFB91C1C),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
+                      const SizedBox(height: 16),
+                      ElevatedButton(
+                        onPressed: () {
+                          if (commentController.text.trim().isEmpty) {
+                            setSheetState(() {
+                              errorText = 'Please enter a correction comment.';
+                            });
+                            return;
+                          }
+                          Navigator.pop(sheetCtx, true);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFB91C1C),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: const Text(
+                          'Confirm Return for Correction',
+                          style: TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
-                      child: const Text(
-                        'Confirm Return for Correction',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -1266,6 +2052,8 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
           managerComment: comment,
           taskReviewUpdates:
               _pendingTaskMarks.isNotEmpty ? _pendingTaskMarks : null,
+          taskFieldEdits: _taskEdits.isNotEmpty ? _taskEdits : null,
+          firestoreOverride: widget.firestoreOverride,
         );
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1290,9 +2078,8 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     }
   }
 
-  Future<void> _showApproveSheet() async {
+  Future<void> _showApproveSheet(AuditScoreSummary summary) async {
     final remarkController = TextEditingController();
-    final summary = widget.item.scoreSummary;
 
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
@@ -1400,6 +2187,8 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
           managerComment: remark,
           taskReviewUpdates:
               _pendingTaskMarks.isNotEmpty ? _pendingTaskMarks : null,
+          taskFieldEdits: _taskEdits.isNotEmpty ? _taskEdits : null,
+          firestoreOverride: widget.firestoreOverride,
         );
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1422,5 +2211,178 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
         if (mounted) setState(() => _isSubmitting = false);
       }
     }
+  }
+}
+
+class _IsSeverityDialog extends StatefulWidget {
+  final bool currentIsMarked;
+  final String currentIsNote;
+
+  const _IsSeverityDialog({
+    required this.currentIsMarked,
+    required this.currentIsNote,
+  });
+
+  @override
+  State<_IsSeverityDialog> createState() => _IsSeverityDialogState();
+}
+
+class _IsSeverityDialogState extends State<_IsSeverityDialog> {
+  late final TextEditingController _noteController;
+
+  @override
+  void initState() {
+    super.initState();
+    _noteController = TextEditingController(text: widget.currentIsNote);
+  }
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = isDark ? const Color(0xFFFB7185) : const Color(0xFFBE123C);
+
+    return Dialog(
+      backgroundColor: AppDesignTokens.cardSurface(context),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: AppDesignTokens.hairlineBorder(context)),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: isDark ? 0.18 : 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      Icons.stop_circle_rounded,
+                      size: 18,
+                      color: accent,
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      widget.currentIsMarked ? 'IS Severity' : 'Mark as IS',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppDesignTokens.primaryText(context),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 28,
+                      height: 28,
+                    ),
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: AppDesignTokens.mutedText(context),
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _noteController,
+                autofocus: true,
+                maxLines: 2,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppDesignTokens.primaryText(context),
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Comment (Optional)',
+                  hintText: 'Add internal note (optional)...',
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 9,
+                  ),
+                  filled: true,
+                  fillColor: AppDesignTokens.subtleSurface(context),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(
+                      color: AppDesignTokens.hairlineBorder(context),
+                    ),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: accent, width: 1.5),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (widget.currentIsMarked)
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(
+                        const _IsSeverityDialogResult(
+                          isMarked: false,
+                          isNote: '',
+                        ),
+                      ),
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.red.shade600,
+                      ),
+                      child: const Text(
+                        'Remove IS',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 6),
+                  ElevatedButton(
+                    onPressed: () => Navigator.of(context).pop(
+                      _IsSeverityDialogResult(
+                        isMarked: true,
+                        isNote: _noteController.text.trim(),
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: Text(
+                      widget.currentIsMarked ? 'Save' : 'Mark IS',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

@@ -239,8 +239,19 @@ class UserSessionProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final renomUser = RenomAuthService.instance.currentUser;
+      final rawRenomUser = RenomAuthService.instance.currentUser;
       final fbUser = FirebaseAuth.instance.currentUser;
+
+      // Guard against a stale cached RenomUser bleeding into a different Firebase Auth user.
+      final renomUser = (rawRenomUser != null &&
+              fbUser != null &&
+              !fbUser.isAnonymous &&
+              rawRenomUser.email.trim().isNotEmpty &&
+              fbUser.email != null &&
+              rawRenomUser.email.trim().toLowerCase() !=
+                  fbUser.email!.trim().toLowerCase())
+          ? null
+          : rawRenomUser;
 
       if (renomUser == null && (fbUser == null || fbUser.isAnonymous)) {
         _session = null;
@@ -260,10 +271,11 @@ class UserSessionProvider extends ChangeNotifier {
       var name = renomUser?.name ?? fbUser?.displayName ?? '';
 
       // Fetch Firestore user record for authoritative role & assigned_state
+      // (multi-key + case-insensitive email fallback).
       try {
+        final usersCol = FirebaseFirestore.instance.collection('users');
         if (fbUser != null && !fbUser.isAnonymous) {
-          final docSnap = await FirebaseFirestore.instance
-              .collection('users')
+          final docSnap = await usersCol
               .doc(fbUser.uid)
               .get()
               .timeout(const Duration(seconds: 6));
@@ -273,8 +285,7 @@ class UserSessionProvider extends ChangeNotifier {
         }
 
         if (firestoreUserData == null && email.isNotEmpty) {
-          final q = await FirebaseFirestore.instance
-              .collection('users')
+          final q = await usersCol
               .where('email', isEqualTo: email)
               .limit(1)
               .get()
@@ -285,9 +296,22 @@ class UserSessionProvider extends ChangeNotifier {
           }
         }
 
+        if (firestoreUserData == null &&
+            email.isNotEmpty &&
+            email != email.toLowerCase()) {
+          final q = await usersCol
+              .where('email', isEqualTo: email.toLowerCase())
+              .limit(1)
+              .get()
+              .timeout(const Duration(seconds: 6));
+          if (q.docs.isNotEmpty) {
+            firestoreUserData = Map<String, dynamic>.from(q.docs.first.data());
+            if (uid.isEmpty) uid = q.docs.first.id;
+          }
+        }
+
         if (firestoreUserData == null && username.isNotEmpty) {
-          final q = await FirebaseFirestore.instance
-              .collection('users')
+          final q = await usersCol
               .where('username', isEqualTo: username)
               .limit(1)
               .get()
@@ -298,14 +322,27 @@ class UserSessionProvider extends ChangeNotifier {
           }
         }
 
-        if (firestoreUserData == null &&
-            (username.isNotEmpty || (renomUser?.empCode.isNotEmpty == true))) {
-          final empLookup = (renomUser?.empCode.isNotEmpty == true)
-              ? renomUser!.empCode
-              : username;
-          final q = await FirebaseFirestore.instance
-              .collection('users')
+        final empLookup = (renomUser?.empCode.isNotEmpty == true)
+            ? renomUser!.empCode
+            : (username.isNotEmpty
+                ? username
+                : (email.contains('@') ? email.split('@').first : ''));
+
+        if (firestoreUserData == null && empLookup.isNotEmpty) {
+          final q = await usersCol
               .where('employee_id', isEqualTo: empLookup)
+              .limit(1)
+              .get()
+              .timeout(const Duration(seconds: 6));
+          if (q.docs.isNotEmpty) {
+            firestoreUserData = Map<String, dynamic>.from(q.docs.first.data());
+            if (uid.isEmpty) uid = q.docs.first.id;
+          }
+        }
+
+        if (firestoreUserData == null && empLookup.isNotEmpty) {
+          final q = await usersCol
+              .where('emp_code', isEqualTo: empLookup)
               .limit(1)
               .get()
               .timeout(const Duration(seconds: 6));
@@ -347,12 +384,18 @@ class UserSessionProvider extends ChangeNotifier {
               '')
           .trim();
 
-      final resolvedRole = _parseRole(
+      final resolvedRole = tryParseRole(
         renomRawRole: renomUser?.rawRole,
         renomRole: renomUser?.role,
         firestoreRole: firestoreUserData?['role']?.toString(),
         teamType: teamType,
+        roleDisplay: roleDisplay,
       );
+      if (resolvedRole == null) {
+        throw const UnauthorizedWorkspaceException(
+          'Unable to verify your account role. Please try again or contact Admin.',
+        );
+      }
 
       String? assignedStateId;
       String? assignedState;
@@ -464,7 +507,8 @@ class UserSessionProvider extends ChangeNotifier {
       final AppWorkspaceMode effectiveMode;
       if (resolvedRole == AppUserRole.siteEngineer ||
           resolvedRole == AppUserRole.siteIncharge ||
-          teamType.toLowerCase() == 'site_oms') {
+          teamType.toLowerCase() == 'site_oms' ||
+          teamType.toLowerCase() == 'oms') {
         effectiveMode = AppWorkspaceMode.oms;
         await _saveWorkspaceMode(effectiveMode);
       } else if (resolvedRole == AppUserRole.auditor) {
@@ -531,12 +575,19 @@ class UserSessionProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  static AppUserRole _parseRole({
+  /// Strictly parses role from Firestore `users` and Renom auth fields.
+  /// Returns `null` when no verifiable role exists (never silently falls back to auditor).
+  @visibleForTesting
+  static AppUserRole? tryParseRole({
     String? renomRawRole,
     String? renomRole,
     String? firestoreRole,
     String? teamType,
+    String? roleDisplay,
   }) {
+    final normTeam = (teamType ?? '').trim().toLowerCase();
+    final normDisplay = (roleDisplay ?? '').trim().toLowerCase();
+
     final candidates = [
       firestoreRole,
       renomRawRole,
@@ -564,10 +615,42 @@ class UserSessionProvider extends ChangeNotifier {
       if (norm == 'manager') {
         return AppUserRole.manager;
       }
+      if (norm == 'auditor' ||
+          norm == 'quality_auditor' ||
+          norm == 'field_auditor') {
+        // Explicit OMS team/display wins if role field was stale/defaulted.
+        if (normTeam == 'site_oms' || normTeam == 'oms') {
+          return normDisplay.contains('incharge')
+              ? AppUserRole.siteIncharge
+              : AppUserRole.siteEngineer;
+        }
+        return AppUserRole.auditor;
+      }
     }
-    if ((teamType ?? '').trim().toLowerCase() == 'site_oms') {
+
+    if (normTeam == 'site_oms' || normTeam == 'oms') {
+      return normDisplay.contains('incharge')
+          ? AppUserRole.siteIncharge
+          : AppUserRole.siteEngineer;
+    }
+    if (normDisplay.contains('site incharge') ||
+        normDisplay.contains('oms incharge')) {
+      return AppUserRole.siteIncharge;
+    }
+    if (normDisplay.contains('site engineer') ||
+        normDisplay.contains('oms engineer')) {
       return AppUserRole.siteEngineer;
     }
-    return AppUserRole.auditor;
+    if (normDisplay.contains('superadmin') ||
+        normDisplay.contains('super admin')) {
+      return AppUserRole.superadmin;
+    }
+    if (normDisplay.contains('manager')) {
+      return AppUserRole.manager;
+    }
+    if (normDisplay.contains('auditor')) {
+      return AppUserRole.auditor;
+    }
+    return null;
   }
 }

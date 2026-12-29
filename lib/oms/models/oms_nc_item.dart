@@ -210,6 +210,8 @@ class NcWorkflowHistoryEntry {
 
 /// Unified NC item extracted from `audit_submissions/{auditId}.audit_data.{taskKey}`.
 class OmsNcItem {
+  final String ncDocId;
+  final bool isHistoricalImport;
   final String auditId;
   final String taskKey;
   final String auditUniqueId;
@@ -332,6 +334,8 @@ class OmsNcItem {
     required this.returnedAt,
     required this.closureDate,
     required this.workflowHistory,
+    this.ncDocId = '',
+    this.isHistoricalImport = false,
     this.auditUniqueId = '',
     this.ncUniqueId = '',
     this.ncSortKey = '',
@@ -350,8 +354,21 @@ class OmsNcItem {
     this.closedDuringAudit = false,
   });
 
-  OmsNcItem copyWithStage(NcWorkflowStage newStage) {
+  OmsNcItem copyWith({
+    NcWorkflowStage? stage,
+    DateTime? closureDate,
+    String? closureRemark,
+    List<String>? closurePhotos,
+    String? managerApprovedBy,
+    DateTime? managerApprovedAt,
+    String? managerRemark,
+    String? auditorVerifiedBy,
+    DateTime? auditorVerifiedAt,
+    String? auditorRemark,
+  }) {
     return OmsNcItem(
+      ncDocId: ncDocId,
+      isHistoricalImport: isHistoricalImport,
       auditId: auditId,
       taskKey: taskKey,
       auditUniqueId: auditUniqueId,
@@ -392,10 +409,10 @@ class OmsNcItem {
       severity: severity,
       observation: observation,
       auditPhotos: auditPhotos,
-      stage: newStage,
-      closureRemark: closureRemark,
+      stage: stage ?? this.stage,
+      closureRemark: closureRemark ?? this.closureRemark,
       rootCause: rootCause,
-      closurePhotos: closurePhotos,
+      closurePhotos: closurePhotos ?? this.closurePhotos,
       isMaterialRelated: isMaterialRelated,
       piStatus: piStatus,
       piNumber: piNumber,
@@ -406,22 +423,43 @@ class OmsNcItem {
       inchargeReviewedBy: inchargeReviewedBy,
       inchargeReviewedAt: inchargeReviewedAt,
       inchargeRemark: inchargeRemark,
-      auditorVerifiedBy: auditorVerifiedBy,
-      auditorVerifiedAt: auditorVerifiedAt,
-      auditorRemark: auditorRemark,
-      managerApprovedBy: managerApprovedBy,
-      managerApprovedAt: managerApprovedAt,
-      managerRemark: managerRemark,
+      auditorVerifiedBy: auditorVerifiedBy ?? this.auditorVerifiedBy,
+      auditorVerifiedAt: auditorVerifiedAt ?? this.auditorVerifiedAt,
+      auditorRemark: auditorRemark ?? this.auditorRemark,
+      managerApprovedBy: managerApprovedBy ?? this.managerApprovedBy,
+      managerApprovedAt: managerApprovedAt ?? this.managerApprovedAt,
+      managerRemark: managerRemark ?? this.managerRemark,
       returnReason: returnReason,
       returnedByName: returnedByName,
       returnedByRole: returnedByRole,
       returnedAt: returnedAt,
-      closureDate: closureDate,
+      closureDate: closureDate ?? this.closureDate,
       workflowHistory: workflowHistory,
     );
   }
 
-  String get compositeId => '${auditId}_$taskKey';
+  OmsNcItem copyWithStage(NcWorkflowStage newStage) => copyWith(stage: newStage);
+
+  String get effectiveNcDocId => ncDocId.isNotEmpty
+      ? ncDocId
+      : (auditId.isNotEmpty && taskKey.isNotEmpty ? '${auditId}_$taskKey' : '');
+
+  bool get isAuditBacked =>
+      !isHistoricalImport &&
+      auditId.trim().isNotEmpty &&
+      taskKey.trim().isNotEmpty;
+
+  /// Only Critical Findings (`CF`) require final Manager approval after Auditor.
+  /// `Aobs` and `MCF` are finalized directly by the Quality Auditor.
+  bool get requiresManagerApproval => severity.trim().toUpperCase() == 'CF';
+
+  /// Effective date when this NC was closed (null if still open/in-review).
+  DateTime? get effectiveClosureDate =>
+      stage.isClosed ? (closureDate ?? managerApprovedAt ?? auditorVerifiedAt) : null;
+
+  String get compositeId => ncDocId.isNotEmpty && !isAuditBacked
+      ? ncDocId
+      : '${auditId}_$taskKey';
 
   int get daysOpen {
     if (auditDate == null) return 0;
@@ -605,6 +643,177 @@ class OmsNcItem {
         taskMap[CanonicalSchema.returnedAt],
       ),
       closureDate: CanonicalSchema.readClosureDate(taskMap),
+      workflowHistory: history,
+    );
+  }
+
+  /// Parses a standalone or historical Excel-imported document from `ncs`.
+  factory OmsNcItem.fromNcDoc({
+    required String docId,
+    required Map<String, dynamic> data,
+  }) {
+    final isClosed = CanonicalSchema.isNcClosed(data);
+    final rawStage = CanonicalSchema.readWorkflowStage(data);
+    final stage = isClosed
+        ? NcWorkflowStage.closedApproved
+        : NcWorkflowStageX.fromKey(rawStage);
+
+    final rawHistory = data[CanonicalSchema.workflowHistory];
+    final history = <NcWorkflowHistoryEntry>[];
+    if (rawHistory is Iterable) {
+      for (final entry in rawHistory) {
+        if (entry is Map) {
+          history.add(
+            NcWorkflowHistoryEntry.fromMap(Map<String, dynamic>.from(entry)),
+          );
+        }
+      }
+    }
+
+    final siteId = CanonicalSchema.readSiteId(data);
+    final site = CanonicalSchema.readSiteName(data);
+    final stateIdRaw = CanonicalSchema.readStateId(data);
+    final stateRaw = CanonicalSchema.readStateName(data);
+    final stateId = stateIdRaw.isNotEmpty
+        ? stateIdRaw
+        : CanonicalSchema.resolveStateIdForSite(siteId: siteId, siteName: site);
+    final state = stateRaw.isNotEmpty
+        ? stateRaw
+        : CanonicalSchema.resolveStateNameForSite(
+            siteId: siteId,
+            siteName: site,
+          );
+    final turbine = CanonicalSchema.readTurbineName(data);
+    final rawMainCat = CanonicalSchema.readCategory(data);
+    final mainCat = rawMainCat.isEmpty ? 'General' : rawMainCat;
+    final subCat = CanonicalSchema.readSubCategory(data);
+    final piStatusVal = CanonicalSchema.firstNonEmpty([
+      data[CanonicalSchema.piStatus],
+      data['material_status'],
+    ]);
+    final piNumberVal = CanonicalSchema.firstNonEmpty([
+      data[CanonicalSchema.piNumber],
+    ]);
+    final isHist = CanonicalSchema.isHistoricalImportMap(data, docId: docId);
+
+    return OmsNcItem(
+      ncDocId: docId,
+      isHistoricalImport: isHist,
+      auditId: (data['audit_id'] ?? '').toString().trim(),
+      taskKey: (data['task_key'] ?? '').toString().trim(),
+      auditUniqueId: CanonicalSchema.readAuditUniqueId(data),
+      ncUniqueId: CanonicalSchema.readNcUniqueId(data),
+      ncSortKey: CanonicalSchema.firstNonEmpty([data[CanonicalSchema.ncSortKey]]),
+      storageBasePath: CanonicalSchema.readStorageBasePath(data),
+      stateId: stateId,
+      siteId: siteId,
+      customerId: CanonicalSchema.readCustomerId(data),
+      turbineId: CanonicalSchema.readTurbineRawId(data),
+      turbineModelId: CanonicalSchema.readTurbineModelId(data),
+      mainCategoryId: CanonicalSchema.readMainCategoryId(data),
+      subCategoryId: CanonicalSchema.readSubCategoryId(data),
+      referenceId: CanonicalSchema.readReferenceId(data),
+      ncCategoryId: CanonicalSchema.readNcCategoryId(data),
+      rootCauseId: CanonicalSchema.readRootCauseId(data),
+      closedDuringAudit: CanonicalSchema.isClosedDuringAudit(data),
+      state: state,
+      site: site.isEmpty ? 'Unknown Site' : site,
+      turbine: turbine.isEmpty ? 'Unknown Turbine' : turbine,
+      turbineModel: CanonicalSchema.readTurbineModel(data),
+      turbineMake: CanonicalSchema.firstNonEmpty([
+        data['turbine_make'],
+        data['make'],
+      ]),
+      customerName: CanonicalSchema.readCustomerName(data),
+      financialYear: CanonicalSchema.firstNonEmpty([
+        data['financial_year'],
+        data['fy'],
+      ]),
+      auditDate: CanonicalSchema.readAuditDate(
+        data,
+        extraKeys: const ['actual_date_maintenance', 'created_at'],
+        preferTimestampFirst: true,
+      ),
+      auditorId: CanonicalSchema.readAuditorId(data),
+      auditorName: CanonicalSchema.firstNonEmpty([
+        data['auditor_name'],
+        data['auditor_email'],
+      ]),
+      overallScore: _readDouble(data['overall_score']),
+      workmanScore: _readDouble(data['workman_score']),
+      overallCompliance: _readDouble(data['overall_compliance']),
+      workmanCompliance: _readDouble(data['workman_compliance']),
+      checkpoint: CanonicalSchema.readCheckpoint(data).isEmpty
+          ? 'Non-Conformance Item'
+          : CanonicalSchema.readCheckpoint(data),
+      checkpointHtml: CanonicalSchema.firstNonEmpty([
+        data['title_html'],
+        data['question_html'],
+      ]),
+      mainCategory: mainCat,
+      subCategory: subCat.isEmpty ? mainCat : subCat,
+      ncCategory: CanonicalSchema.readNcCategory(data),
+      referenceName: CanonicalSchema.readReferenceName(data),
+      severity: normalizeSeverity(CanonicalSchema.readSeverity(data)),
+      observation: CanonicalSchema.readObservation(data),
+      auditPhotos: CanonicalSchema.readAuditPhotos(data),
+      stage: stage,
+      closureRemark: CanonicalSchema.readClosureRemark(data),
+      rootCause: CanonicalSchema.readRootCause(data),
+      closurePhotos: CanonicalSchema.readClosurePhotos(data),
+      isMaterialRelated: data[CanonicalSchema.isMaterialRelated] == true ||
+          piStatusVal.isNotEmpty ||
+          piNumberVal.isNotEmpty,
+      piStatus: piStatusVal,
+      piNumber: piNumberVal,
+      assignedEngineerId: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.assignedEngineerId],
+      ]),
+      assignedEngineerName: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.assignedEngineerName],
+      ]),
+      engineerSubmittedBy: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.engineerSubmittedBy],
+      ]),
+      engineerSubmittedAt: CanonicalSchema.parseDate(
+        data[CanonicalSchema.engineerSubmittedAt],
+      ),
+      inchargeReviewedBy: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.inchargeReviewedBy],
+      ]),
+      inchargeReviewedAt: CanonicalSchema.parseDate(
+        data[CanonicalSchema.inchargeReviewedAt],
+      ),
+      inchargeRemark: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.inchargeRemark],
+      ]),
+      auditorVerifiedBy: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.auditorVerifiedBy],
+      ]),
+      auditorVerifiedAt: CanonicalSchema.parseDate(
+        data[CanonicalSchema.auditorVerifiedAt],
+      ),
+      auditorRemark: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.auditorRemark],
+      ]),
+      managerApprovedBy: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.managerApprovedBy],
+      ]),
+      managerApprovedAt: CanonicalSchema.parseDate(
+        data[CanonicalSchema.managerApprovedAt],
+      ),
+      managerRemark: CanonicalSchema.readManagerRemark(data),
+      returnReason: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.returnReason],
+      ]),
+      returnedByName: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.returnedByName],
+      ]),
+      returnedByRole: CanonicalSchema.firstNonEmpty([
+        data[CanonicalSchema.returnedByRole],
+      ]),
+      returnedAt: CanonicalSchema.parseDate(data[CanonicalSchema.returnedAt]),
+      closureDate: CanonicalSchema.readClosureDate(data),
       workflowHistory: history,
     );
   }

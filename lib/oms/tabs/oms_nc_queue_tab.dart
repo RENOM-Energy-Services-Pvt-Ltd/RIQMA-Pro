@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../services/audit_nc_id_service.dart';
+import '../../utils/canonical_schema.dart';
 import '../models/oms_nc_item.dart';
 import '../models/oms_user_profile.dart';
 import '../screens/oms_nc_main_categories_screen.dart';
@@ -37,6 +39,8 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
   String _selectedSeverity = 'All';
   bool _reworkOnly = false;
   NcWorkflowStage? _stageFilter;
+  String? _selectedManagerState;
+  String? _selectedManagerSite;
 
   OmsNcFeedSnapshot? _lastFeed;
   OmsUserRole? _lastRole;
@@ -119,12 +123,19 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
             item.stage.isClosed;
       case OmsUserRole.auditor:
         if (seg == 0) return item.stage.canAuditorAct;
-        if (seg == 1) return item.stage.isRework;
+        if (seg == 1) {
+          final retRole = item.returnedByRole.trim().toLowerCase();
+          return item.stage.isRework &&
+              (retRole.contains('auditor') || retRole.isEmpty);
+        }
         return item.stage == NcWorkflowStage.pendingManager ||
             item.stage.isClosed;
       case OmsUserRole.manager:
         if (seg == 0) return item.stage.canManagerAct;
-        if (seg == 1) return item.stage.isRework;
+        if (seg == 1) {
+          final retRole = item.returnedByRole.trim().toLowerCase();
+          return item.stage.isRework && retRole.contains('manager');
+        }
         return item.stage.isClosed;
     }
   }
@@ -209,6 +220,9 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
     _refreshMemoized();
     final counts = _cachedCounts;
     final entries = _cachedGroupedEntries;
+
+    final managerDrilled =
+        widget.userProfile.isManager && _debouncedQuery.isEmpty;
 
     return Column(
       children: [
@@ -338,15 +352,21 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
                   ),
                 ],
               ),
+              if (managerDrilled && _selectedManagerState != null) ...[
+                const SizedBox(height: 8),
+                _buildManagerBreadcrumb(),
+              ],
             ],
           ),
         ),
 
-        // Always render Turbine Cards
+        // Manager hierarchical drill-down (State -> Site -> Turbine) or Turbine list
         Expanded(
           child: entries.isEmpty
-              ? _buildEmptyState(context)
-              : _buildTurbineGroupedList(entries),
+              ? _buildEmptyState(context, totalInSegment: counts[_selectedSegment])
+              : (managerDrilled
+                  ? _buildManagerHierarchy(entries)
+                  : _buildTurbineGroupedList(entries)),
         ),
       ],
     );
@@ -369,6 +389,9 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
               onTap: () => setState(() {
                 _selectedSegment = idx;
                 _stageFilter = null;
+                _reworkOnly = false;
+                _selectedManagerState = null;
+                _selectedManagerSite = null;
               }),
               borderRadius: BorderRadius.circular(10),
               child: AnimatedContainer(
@@ -425,6 +448,256 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
     );
   }
 
+  String _stateOf(OmsNcItem item) {
+    final direct = item.state.trim();
+    if (direct.isNotEmpty) return CanonicalSchema.normalizeStateName(direct);
+    final resolved = CanonicalSchema.resolveStateNameForSite(
+      siteId: item.siteId,
+      siteName: item.site,
+    );
+    return resolved.isNotEmpty
+        ? CanonicalSchema.normalizeStateName(resolved)
+        : 'Other States';
+  }
+
+  Widget _buildManagerBreadcrumb() {
+    final stateName = _selectedManagerState;
+    final siteName = _selectedManagerSite;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              label: const Text('All States', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+              onPressed: () => setState(() {
+                _selectedManagerState = null;
+                _selectedManagerSite = null;
+              }),
+            ),
+            if (stateName != null) ...[
+              const Icon(Icons.chevron_right_rounded, size: 18, color: Colors.grey),
+              ActionChip(
+                visualDensity: VisualDensity.compact,
+                label: Text(
+                  stateName,
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                backgroundColor: siteName == null
+                    ? const Color(0xFF00897B).withValues(alpha: 0.16)
+                    : null,
+                onPressed: () => setState(() => _selectedManagerSite = null),
+              ),
+            ],
+            if (siteName != null) ...[
+              const Icon(Icons.chevron_right_rounded, size: 18, color: Colors.grey),
+              Chip(
+                visualDensity: VisualDensity.compact,
+                label: Text(
+                  siteName,
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                backgroundColor: const Color(0xFF00897B).withValues(alpha: 0.16),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildManagerHierarchy(List<List<OmsNcItem>> turbineEntries) {
+    final allItems = <OmsNcItem>[
+      for (final group in turbineEntries) ...group,
+    ];
+
+    if (_selectedManagerState == null) {
+      final byState = <String, List<OmsNcItem>>{};
+      for (final item in allItems) {
+        byState.putIfAbsent(_stateOf(item), () => []).add(item);
+      }
+      final stateList = byState.entries.toList()
+        ..sort((a, b) => b.value.length.compareTo(a.value.length));
+      return _buildHierarchyGroupList(
+        groups: stateList,
+        icon: Icons.map_outlined,
+        subtitleBuilder: (items) {
+          final sites = items.map((e) => e.site).toSet().length;
+          final turbines = items.map((e) => '${e.site}__${e.turbine}').toSet().length;
+          return '$sites Site${sites == 1 ? '' : 's'} • $turbines Turbine${turbines == 1 ? '' : 's'}';
+        },
+        onTapGroup: (stateName) => setState(() {
+          _selectedManagerState = stateName;
+          _selectedManagerSite = null;
+        }),
+      );
+    }
+
+    if (_selectedManagerSite == null) {
+      final stateItems = allItems
+          .where((item) => _stateOf(item) == _selectedManagerState)
+          .toList();
+      final bySite = <String, List<OmsNcItem>>{};
+      for (final item in stateItems) {
+        bySite.putIfAbsent(item.site, () => []).add(item);
+      }
+      final siteList = bySite.entries.toList()
+        ..sort((a, b) => b.value.length.compareTo(a.value.length));
+      return _buildHierarchyGroupList(
+        groups: siteList,
+        icon: Icons.location_on_outlined,
+        subtitleBuilder: (items) {
+          final turbines = items.map((e) => e.turbine).toSet().length;
+          return '$turbines Turbine${turbines == 1 ? '' : 's'}';
+        },
+        onTapGroup: (siteName) => setState(() {
+          _selectedManagerSite = siteName;
+        }),
+      );
+    }
+
+    final scopedTurbines = turbineEntries.where((g) {
+      final first = g.first;
+      return _stateOf(first) == _selectedManagerState &&
+          first.site == _selectedManagerSite;
+    }).toList();
+    return _buildTurbineGroupedList(scopedTurbines);
+  }
+
+  Widget _buildHierarchyGroupList({
+    required List<MapEntry<String, List<OmsNcItem>>> groups,
+    required IconData icon,
+    required String Function(List<OmsNcItem> items) subtitleBuilder,
+    required ValueChanged<String> onTapGroup,
+  }) {
+    return ListView.separated(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        4,
+        16,
+        MediaQuery.paddingOf(context).bottom + 20,
+      ),
+      itemCount: groups.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, idx) {
+        final name = groups[idx].key;
+        final list = groups[idx].value;
+        var cf = 0;
+        var mcf = 0;
+        var aobs = 0;
+        var closed = 0;
+        for (final i in list) {
+          if (i.severity == 'CF') cf++;
+          if (i.severity == 'MCF') mcf++;
+          if (i.severity == 'Aobs') aobs++;
+          if (i.stage.isClosed) closed++;
+        }
+        final color = cf > 0
+            ? const Color(0xFFEF4444)
+            : (closed == list.length
+                ? const Color(0xFF10B981)
+                : const Color(0xFF00897B));
+
+        return InkWell(
+          onTap: () => onTapGroup(name),
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            decoration: BoxDecoration(
+              color: Theme.of(context).cardColor,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: color.withValues(alpha: 0.45),
+                width: 1.3,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(icon, size: 20, color: color),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            subtitleBuilder(list),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: color,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '${list.length} NCs',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.chevron_right_rounded, color: Colors.grey),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildGroupPill('CF', cf, const Color(0xFFB91C1C)),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: _buildGroupPill('MCF', mcf, const Color(0xFF1565C0)),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: _buildGroupPill('Aobs', aobs, const Color(0xFF334155)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildTurbineGroupedList(List<List<OmsNcItem>> entries) {
     return ListView.separated(
       padding: EdgeInsets.fromLTRB(
@@ -442,6 +715,7 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
         var mcf = 0;
         var aobs = 0;
         var closed = 0;
+        DateTime? latestClosure;
         for (final i in list) {
           switch (i.severity) {
             case 'CF':
@@ -454,7 +728,13 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
               aobs++;
               break;
           }
-          if (i.stage.isClosed) closed++;
+          if (i.stage.isClosed) {
+            closed++;
+            final cd = i.effectiveClosureDate;
+            if (cd != null && (latestClosure == null || cd.isAfter(latestClosure))) {
+              latestClosure = cd;
+            }
+          }
         }
         final color = cf > 0
             ? const Color(0xFFEF4444)
@@ -550,6 +830,28 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
                           ),
                         ],
                       ),
+                      if (latestClosure != null) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.event_available_rounded,
+                              size: 13,
+                              color: Color(0xFF15803D),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Closed: ${DateFormat('dd MMM yyyy').format(latestClosure)}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF15803D),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -594,7 +896,12 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
     );
   }
 
-  Widget _buildEmptyState(BuildContext context) {
+  Widget _buildEmptyState(BuildContext context, {int totalInSegment = 0}) {
+    final hasActiveFilter = _selectedSeverity != 'All' ||
+        _reworkOnly ||
+        _stageFilter != null ||
+        _debouncedQuery.isNotEmpty;
+    final filteredOut = totalInSegment > 0 && hasActiveFilter;
     return Center(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -607,24 +914,50 @@ class _OmsNcQueueTabState extends State<OmsNcQueueTab> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              Icons.assignment_turned_in_outlined,
+              filteredOut
+                  ? Icons.filter_alt_off_outlined
+                  : Icons.assignment_turned_in_outlined,
               size: 56,
               color: const Color(0xFF00897B).withValues(alpha: 0.6),
             ),
             const SizedBox(height: 12),
-            const Text(
-              'No NCs in This Queue',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            Text(
+              filteredOut
+                  ? 'No Matches for Current Filters'
+                  : 'No NCs in This Queue',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 4),
             Text(
-              'Try switching tabs or clearing active severity filters.',
+              filteredOut
+                  ? '$totalInSegment item(s) exist in this tab. Clear active filters to view them.'
+                  : 'Try switching tabs or clearing active severity filters.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 12.5,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
+            if (filteredOut) ...[
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF00897B),
+                ),
+                onPressed: () {
+                  _searchDebounce?.cancel();
+                  _searchController.clear();
+                  setState(() {
+                    _selectedSeverity = 'All';
+                    _reworkOnly = false;
+                    _stageFilter = null;
+                    _debouncedQuery = '';
+                  });
+                },
+                icon: const Icon(Icons.clear_all_rounded, size: 18),
+                label: const Text('Clear Filters'),
+              ),
+            ],
           ],
         ),
       ),

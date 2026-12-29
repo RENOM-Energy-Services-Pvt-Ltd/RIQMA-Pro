@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../services/audit_manager.dart';
 import '../../services/renom_master_data_service.dart';
 import '../../utils/canonical_schema.dart';
+import '../../widgets/renom_loading_indicator.dart';
 import '../../widgets/searchable_dropdown.dart';
 import '../audit_main_categories_screen.dart';
 
@@ -460,9 +461,7 @@ class _UnplannedAuditScreenState extends State<UnplannedAuditScreen> {
                   ),
                 ],
               ),
-              child: const CircularProgressIndicator(
-                color: Color(0xFF00897B),
-              ),
+              child: const RenomLoadingIndicator(size: 38),
             ),
             const SizedBox(height: 16),
             Text(

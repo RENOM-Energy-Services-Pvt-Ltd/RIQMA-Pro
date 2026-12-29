@@ -11,6 +11,7 @@ import '../../services/audit_manager.dart';
 import '../../services/photo_capture_service.dart';
 import '../../utils/canonical_schema.dart';
 import '../../widgets/photo_viewer_dialog.dart';
+import '../../widgets/renom_loading_indicator.dart';
 
 class AddNewNcScreen extends StatefulWidget {
   final String mainCategoryName;
@@ -690,7 +691,7 @@ class _AddNewNcScreenState extends State<AddNewNcScreen> {
                                   const SizedBox(
                                     width: 16,
                                     height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                    child: RenomLoadingIndicator(size: 16),
                                   )
                                 else
                                   const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: Colors.grey),

@@ -117,6 +117,24 @@ class OmsUserProfile {
     final cleanStateId = (stateId ?? '').trim();
     final cleanStateName = (stateName ?? '').trim().toLowerCase();
 
+    // Derive missing state from site master mapping (supports historical NCs & legacy audits).
+    final effectiveStateId = cleanStateId.isNotEmpty
+        ? cleanStateId
+        : CanonicalSchema.resolveStateIdForSite(
+            siteId: cleanSiteId,
+            siteName: cleanSiteName,
+          );
+    final resolvedSiteStateName = CanonicalSchema.resolveStateNameForSite(
+      siteId: cleanSiteId,
+      siteName: cleanSiteName,
+    );
+    final effectiveStateNameRaw = cleanStateName.isNotEmpty
+        ? cleanStateName
+        : resolvedSiteStateName;
+    final normalizedDocState = effectiveStateNameRaw.isNotEmpty
+        ? CanonicalSchema.normalizeStateName(effectiveStateNameRaw).toLowerCase()
+        : '';
+
     if (isSiteEngineer || isSiteIncharge) {
       if (assignedSiteIds.isNotEmpty && cleanSiteId.isNotEmpty) {
         return assignedSiteIds.contains(cleanSiteId);
@@ -144,45 +162,61 @@ class OmsUserProfile {
           );
         }
       }
-      if (assignedStateId.isNotEmpty && cleanStateId.isNotEmpty) {
-        return assignedStateId == cleanStateId;
+      if (assignedStateId.isNotEmpty && effectiveStateId.isNotEmpty) {
+        return assignedStateId == effectiveStateId;
       }
       final effectiveAssignedState = assignedState.trim().isNotEmpty
-          ? assignedState.trim().toLowerCase()
+          ? CanonicalSchema.normalizeStateName(assignedState).toLowerCase()
           : (assignedStateId.isNotEmpty
-              ? CanonicalSchema.readStateName({
-                  CanonicalSchema.stateId: assignedStateId,
-                }).trim().toLowerCase()
+              ? CanonicalSchema.normalizeStateName(
+                  CanonicalSchema.readStateName({
+                    CanonicalSchema.stateId: assignedStateId,
+                  }),
+                ).toLowerCase()
               : '');
-      if (effectiveAssignedState.isNotEmpty && cleanStateName.isNotEmpty) {
-        return effectiveAssignedState == cleanStateName;
+      if (effectiveAssignedState.isNotEmpty && normalizedDocState.isNotEmpty) {
+        return effectiveAssignedState == normalizedDocState;
       }
       return true;
     }
 
-    // Auditor territorial state scope
-    if (assignedStateId.isNotEmpty && cleanStateId.isNotEmpty) {
-      return assignedStateId == cleanStateId;
+    // Auditor territorial scope (site-level OR state-level; ID-first with normalized name fallback)
+    if (assignedSiteIds.isNotEmpty && cleanSiteId.isNotEmpty) {
+      if (assignedSiteIds.contains(cleanSiteId)) return true;
+    }
+    if (assignedSites.isNotEmpty && cleanSiteName.isNotEmpty) {
+      if (assignedSites.any((s) => s.trim().toLowerCase() == cleanSiteName)) {
+        return true;
+      }
+    }
+    if (assignedStateId.isNotEmpty && effectiveStateId.isNotEmpty) {
+      return assignedStateId == effectiveStateId;
     }
     final targetState = (assignedState.trim().isNotEmpty &&
             assignedState.trim().toLowerCase() != 'all')
-        ? assignedState.trim().toLowerCase()
+        ? CanonicalSchema.normalizeStateName(assignedState).toLowerCase()
         : (assignedStateId.isNotEmpty
-            ? CanonicalSchema.readStateName({
-                CanonicalSchema.stateId: assignedStateId,
-              }).trim().toLowerCase()
+            ? CanonicalSchema.normalizeStateName(
+                CanonicalSchema.readStateName({
+                  CanonicalSchema.stateId: assignedStateId,
+                }),
+              ).toLowerCase()
             : '');
     if (targetState.isNotEmpty) {
-      final effectiveStateName = cleanStateName.isNotEmpty
-          ? cleanStateName
-          : (cleanStateId.isNotEmpty
-              ? CanonicalSchema.readStateName({
-                  CanonicalSchema.stateId: cleanStateId,
-                }).trim().toLowerCase()
+      final effectiveStateName = normalizedDocState.isNotEmpty
+          ? normalizedDocState
+          : (effectiveStateId.isNotEmpty
+              ? CanonicalSchema.normalizeStateName(
+                  CanonicalSchema.readStateName({
+                    CanonicalSchema.stateId: effectiveStateId,
+                  }),
+                ).toLowerCase()
               : '');
       if (effectiveStateName.isNotEmpty) {
         return effectiveStateName == targetState;
       }
+      // Doc has no resolvable state and no matching site when auditor IS state-scoped.
+      return false;
     }
     return true;
   }

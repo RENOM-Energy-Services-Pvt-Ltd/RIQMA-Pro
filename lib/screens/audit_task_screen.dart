@@ -14,6 +14,7 @@ import '../services/photo_capture_service.dart';
 import '../utils/canonical_schema.dart';
 import '../utils/task_model_filter.dart';
 import '../widgets/photo_viewer_dialog.dart';
+import '../widgets/renom_loading_indicator.dart';
 
 /// Snappy page scroll physics that settles quickly with ZERO pendulum bounce.
 /// - Normal swipe: precisely 1 page switch.
@@ -578,7 +579,7 @@ class _AuditTaskScreenState extends State<AuditTaskScreen> {
                   return Center(child: Text('Error: ${snapshot.error}'));
                 }
                 if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
+                  return const Center(child: RenomLoadingIndicator(size: 40));
                 }
 
                 final modelId = widget.turbineModelRef?.id ?? '';

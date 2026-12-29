@@ -14,10 +14,12 @@ import 'oms/services/oms_nc_repository.dart';
 import 'screens/activity_log_screen.dart';
 import 'screens/add_planning_screen.dart';
 import 'screens/audit/unplanned_audit_screen.dart';
+import 'screens/review/auditor_review_hub_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/activity_log_service.dart';
 import 'services/app_update_service.dart';
 import 'services/audit_manager.dart';
+import 'services/audit_self_review_service.dart';
 import 'services/renom_auth_service.dart';
 import 'services/sync_service.dart';
 import 'tabs/audit_tab.dart';
@@ -43,7 +45,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _userRole;
   OmsUserProfile? _omsProfile;
   int _pendingNcCount = 0;
+  int _pendingAuditReviewCount = 0;
   StreamSubscription<int>? _pendingNcSub;
+  StreamSubscription<int>? _pendingAuditReviewSub;
   bool _isLoading = true;
 
   @override
@@ -59,6 +63,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void dispose() {
     _pendingNcSub?.cancel();
+    _pendingAuditReviewSub?.cancel();
     super.dispose();
   }
 
@@ -112,6 +117,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
       },
       onError: (Object err) {
         debugPrint('Dashboard: pending NC count error: $err');
+      },
+    );
+
+    _pendingAuditReviewSub?.cancel();
+    final auditorId = AuditSelfReviewService.resolveEffectiveAuditorId(
+      fallbackUid: profile.uid,
+    );
+    _pendingAuditReviewSub = AuditSelfReviewService.instance
+        .watchActionNeededCount(
+          auditorId: auditorId,
+          assignedState: profile.assignedState,
+          assignedStateId: profile.assignedStateId,
+          assignedSites: profile.assignedSites,
+          assignedSiteIds: profile.assignedSiteIds,
+        )
+        .listen(
+      (auditCount) {
+        if (mounted && _pendingAuditReviewCount != auditCount) {
+          setState(() => _pendingAuditReviewCount = auditCount);
+        }
+      },
+      onError: (Object err) {
+        debugPrint('Dashboard: pending audit review count error: $err');
       },
     );
   }
@@ -418,10 +446,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               label: 'Audit',
             ),
             FlipkartNavItem(
-              icon: Icons.fact_check_outlined,
-              activeIcon: Icons.fact_check_rounded,
-              label: 'NC Review',
-              badgeCount: _pendingNcCount,
+              icon: Icons.rate_review_outlined,
+              activeIcon: Icons.rate_review_rounded,
+              label: 'Review',
+              badgeCount: _pendingNcCount + _pendingAuditReviewCount,
             ),
             const FlipkartNavItem(
               icon: Icons.calendar_month_outlined,
@@ -490,7 +518,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: _visitedTabIndices.contains(0)
               ? HomeTab(
                   assignedState: _assignedState,
-                  onOpenNcReview: () => _onItemTapped(2),
+                  onOpenNcReview: () {
+                    final profile = _omsProfile;
+                    if (profile != null) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              OmsReviewQueueScreen(userProfile: profile),
+                        ),
+                      );
+                    } else {
+                      _onItemTapped(2);
+                    }
+                  },
                 )
               : const SizedBox.shrink(),
         ),
@@ -504,9 +544,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           enabled: _selectedIndex == 2,
           child: _visitedTabIndices.contains(2)
               ? (_omsProfile != null
-                  ? OmsReviewQueueScreen(
+                  ? AuditorReviewHubScreen(
                       userProfile: _omsProfile!,
-                      embedded: true,
+                      pendingNcCount: _pendingNcCount,
+                      pendingAuditCount: _pendingAuditReviewCount,
                     )
                   : AppSkeleton.list(context))
               : const SizedBox.shrink(),

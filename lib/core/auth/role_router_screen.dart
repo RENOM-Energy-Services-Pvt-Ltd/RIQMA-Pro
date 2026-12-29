@@ -109,7 +109,11 @@ class _RoleRouterScreenState extends State<RoleRouterScreen> {
         return const ManagementShell();
       }
 
-      return const DashboardScreen();
+      if (session.role == AppUserRole.auditor || session.isManagementRole) {
+        return const DashboardScreen();
+      }
+
+      return const LoginScreen();
     }
 
     if (!_resolutionAttempted || sessionProvider.isLoading) {

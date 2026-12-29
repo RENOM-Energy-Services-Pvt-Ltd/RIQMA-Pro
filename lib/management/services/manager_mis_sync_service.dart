@@ -1026,6 +1026,15 @@ class ManagerMisSyncService {
         'workman_penalty_applied': isWorkman ? penalty : 0,
         'approved_by_manager': approvedByName,
         'approval_timestamp': FieldValue.serverTimestamp(),
+        if (task['is_marked'] == true) ...<String, dynamic>{
+          'is_marked': true,
+          if ((task['is_note'] ?? '').toString().trim().isNotEmpty)
+            'is_note': task['is_note'].toString().trim(),
+          if ((task['is_marked_by'] ?? '').toString().trim().isNotEmpty)
+            'is_marked_by': task['is_marked_by'].toString().trim(),
+          if (task['is_marked_at'] != null)
+            'is_marked_at': task['is_marked_at'],
+        },
       };
     }
 
@@ -1067,6 +1076,43 @@ class ManagerMisSyncService {
     }
 
     return summary;
+  }
+
+  /// Mirrors manager-only IS severity changes to `SQA RIQMA MIS/{auditId}_{taskKey}`
+  /// when that MIS document exists (1:1 parity with `riqma-webapp`).
+  Future<void> syncIsSeverityToMis({
+    required String auditId,
+    required String taskKey,
+    required bool isMarked,
+    required String actorDisplay,
+    String? isNote,
+    FirebaseFirestore? firestore,
+  }) async {
+    final cleanAudit = auditId.trim();
+    final cleanTask = taskKey.trim();
+    if (cleanAudit.isEmpty || cleanTask.isEmpty) return;
+    final db = firestore ?? FirebaseFirestore.instance;
+    try {
+      final docRef = db
+          .collection('SQA RIQMA MIS')
+          .doc('${cleanAudit}_$cleanTask');
+      final snap = await docRef.get();
+      if (!snap.exists) return;
+
+      final trimmedNote = (isNote ?? '').trim();
+      await docRef.update(<String, dynamic>{
+        'is_marked': isMarked,
+        'is_note': isMarked && trimmedNote.isNotEmpty
+            ? trimmedNote
+            : FieldValue.delete(),
+        'is_marked_by': isMarked ? actorDisplay : FieldValue.delete(),
+        'is_marked_at':
+            isMarked ? FieldValue.serverTimestamp() : FieldValue.delete(),
+        'sync_timestamp': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('ManagerMisSyncService: IS severity sync warning: $e');
+    }
   }
 }
 

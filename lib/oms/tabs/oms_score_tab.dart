@@ -120,39 +120,6 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
 
                 // Hero Quality Score Card
                 _buildHeroScoreCard(context, summary),
-                const SizedBox(height: 14),
-
-                // Closure Velocity Row
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildVelocityCard(
-                        context: context,
-                        title: 'On-Time (<=15d)',
-                        value: '${summary.onTimeClosurePct.round()}%',
-                        color: const Color(0xFF10B981),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _buildVelocityCard(
-                        context: context,
-                        title: 'Avg Days Close',
-                        value: '${summary.avgDaysToClose.toStringAsFixed(1)}d',
-                        color: const Color(0xFF0284C7),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _buildVelocityCard(
-                        context: context,
-                        title: 'First-Time Pass',
-                        value: '${summary.firstTimeApprovalPct.round()}%',
-                        color: const Color(0xFF6366F1),
-                      ),
-                    ),
-                  ],
-                ),
 
                 const SizedBox(height: 22),
 
@@ -398,49 +365,6 @@ class _OmsScoreTabState extends State<OmsScoreTab> {
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildVelocityCard({
-    required BuildContext context,
-    required String title,
-    required String value,
-    required Color color,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
-              color: color,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
         ],

@@ -109,7 +109,7 @@ class AppDesignTokens {
       case CleanBadgeTone.correction:
       case CleanBadgeTone.cf:
         return (
-          fg: isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C),
+          fg: isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626),
           bg: isDark
               ? const Color(0xFFEF4444).withValues(alpha: 0.16)
               : const Color(0xFFFEF2F2),
@@ -118,7 +118,6 @@ class AppDesignTokens {
               : const Color(0xFFFECACA),
         );
       case CleanBadgeTone.pending:
-      case CleanBadgeTone.mcf:
         return (
           fg: isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
           bg: isDark
@@ -128,8 +127,17 @@ class AppDesignTokens {
               ? const Color(0xFFF59E0B).withValues(alpha: 0.35)
               : const Color(0xFFFDE68A),
         );
+      case CleanBadgeTone.mcf:
+        return (
+          fg: isDark ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8),
+          bg: isDark
+              ? const Color(0xFF2563EB).withValues(alpha: 0.18)
+              : const Color(0xFFEFF6FF),
+          border: isDark
+              ? const Color(0xFF3B82F6).withValues(alpha: 0.40)
+              : const Color(0xFFBFDBFE),
+        );
       case CleanBadgeTone.info:
-      case CleanBadgeTone.aobs:
         return (
           fg: isDark ? const Color(0xFF38BDF8) : const Color(0xFF0369A1),
           bg: isDark
@@ -138,6 +146,16 @@ class AppDesignTokens {
           border: isDark
               ? const Color(0xFF0284C7).withValues(alpha: 0.35)
               : const Color(0xFFBAE6FD),
+        );
+      case CleanBadgeTone.aobs:
+        return (
+          fg: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF000000),
+          bg: isDark
+              ? const Color(0xFF0F172A)
+              : const Color(0xFF000000).withValues(alpha: 0.08),
+          border: isDark
+              ? const Color(0xFF64748B)
+              : const Color(0xFF111827),
         );
       case CleanBadgeTone.neutral:
         return (

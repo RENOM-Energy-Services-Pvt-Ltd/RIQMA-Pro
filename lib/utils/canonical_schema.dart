@@ -114,6 +114,11 @@ class CanonicalSchema {
   static final Map<String, String> _rootCauseIdToName = <String, String>{};
   static final Map<String, String> _materialStatusIdToName = <String, String>{};
   static final Map<String, String> _turbineIdToName = <String, String>{};
+  static final Map<String, String> _siteIdToStateId = <String, String>{};
+  static final Map<String, String> _siteIdToStateName = <String, String>{};
+  static final Map<String, String> _siteNameLowerToStateId = <String, String>{};
+  static final Map<String, String> _siteNameLowerToStateName =
+      <String, String>{};
 
   static Future<QuerySnapshot<Map<String, dynamic>>?> _safeGetCollection(
     FirebaseFirestore db,
@@ -223,6 +228,47 @@ class CanonicalSchema {
       populateCol(cols[0], _stateIdToName, const ['state_name', 'state', 'name']);
       populateCol(cols[1], _zoneIdToName, const ['zone_name', 'zone', 'name']);
       populateCol(cols[2], _siteIdToName, const ['site_name', 'site', 'name']);
+      if (cols[2] != null) {
+        if (forceRefresh) {
+          _siteIdToStateId.clear();
+          _siteIdToStateName.clear();
+          _siteNameLowerToStateId.clear();
+          _siteNameLowerToStateName.clear();
+        }
+        for (final doc in cols[2]!.docs) {
+          final data = doc.data();
+          final siteName = firstNonEmpty(
+            [data['site_name'], data['site'], data['name']],
+            ignorePlaceholder: false,
+          );
+          final stateRefId = data['state_ref'] is DocumentReference
+              ? (data['state_ref'] as DocumentReference).id.trim()
+              : '';
+          final stId = firstNonEmpty(
+            [data['state_id'], stateRefId],
+            ignorePlaceholder: false,
+          );
+          var stName = firstNonEmpty(
+            [data['state_name'], data['state']],
+            ignorePlaceholder: false,
+          );
+          if (stName.isEmpty && stId.isNotEmpty) {
+            stName = _stateIdToName[stId] ?? '';
+          }
+          if (stId.isNotEmpty) {
+            _siteIdToStateId[doc.id] = stId;
+            if (siteName.isNotEmpty) {
+              _siteNameLowerToStateId[siteName.toLowerCase()] = stId;
+            }
+          }
+          if (stName.isNotEmpty) {
+            _siteIdToStateName[doc.id] = stName;
+            if (siteName.isNotEmpty) {
+              _siteNameLowerToStateName[siteName.toLowerCase()] = stName;
+            }
+          }
+        }
+      }
       populateCol(
         cols[3],
         _customerIdToName,
@@ -1284,16 +1330,152 @@ class CanonicalSchema {
     }
   }
 
+  /// Resolves the canonical `state_id` for a given [siteId] or [siteName].
+  static String resolveStateIdForSite({String? siteId, String? siteName}) {
+    final cleanId = (siteId ?? '').trim();
+    if (cleanId.isNotEmpty) {
+      final byId = _siteIdToStateId[cleanId];
+      if (byId != null && byId.isNotEmpty) return byId;
+    }
+    final cleanName = (siteName ?? '').trim().toLowerCase();
+    if (cleanName.isNotEmpty) {
+      final byName = _siteNameLowerToStateId[cleanName];
+      if (byName != null && byName.isNotEmpty) return byName;
+    }
+    return '';
+  }
+
+  /// Resolves the canonical state name for a given [siteId] or [siteName].
+  static String resolveStateNameForSite({String? siteId, String? siteName}) {
+    final cleanId = (siteId ?? '').trim();
+    if (cleanId.isNotEmpty) {
+      final byId = _siteIdToStateName[cleanId];
+      if (byId != null && byId.isNotEmpty) return byId;
+      final stId = _siteIdToStateId[cleanId];
+      if (stId != null && _stateIdToName.containsKey(stId)) {
+        return _stateIdToName[stId]!;
+      }
+    }
+    final cleanName = (siteName ?? '').trim().toLowerCase();
+    if (cleanName.isNotEmpty) {
+      final byName = _siteNameLowerToStateName[cleanName];
+      if (byName != null && byName.isNotEmpty) return byName;
+      final stId = _siteNameLowerToStateId[cleanName];
+      if (stId != null && _stateIdToName.containsKey(stId)) {
+        return _stateIdToName[stId]!;
+      }
+    }
+    return '';
+  }
+
+  /// Registers a `site -> state` mapping in memory (used by unit tests).
+  static void registerSiteStateMappingForTest({
+    required String siteId,
+    required String siteName,
+    required String stateId,
+    required String stateName,
+  }) {
+    if (stateId.isNotEmpty && stateName.isNotEmpty) {
+      _stateIdToName[stateId] = stateName;
+    }
+    if (siteId.isNotEmpty) {
+      _siteIdToName[siteId] = siteName;
+      if (stateId.isNotEmpty) _siteIdToStateId[siteId] = stateId;
+      if (stateName.isNotEmpty) _siteIdToStateName[siteId] = stateName;
+    }
+    if (siteName.isNotEmpty) {
+      final lower = siteName.trim().toLowerCase();
+      if (stateId.isNotEmpty) _siteNameLowerToStateId[lower] = stateId;
+      if (stateName.isNotEmpty) _siteNameLowerToStateName[lower] = stateName;
+    }
+  }
+
+  /// True when an `ncs` document came from the legacy Excel historical import.
+  static bool isHistoricalImportMap(
+    Map<String, dynamic>? data, {
+    String? docId,
+  }) {
+    if (data?['is_historical_import'] == true) return true;
+    final source = (data?['source'] ?? '').toString().trim().toLowerCase();
+    if (source == 'legacy_excel_import') return true;
+    final effectiveId = (docId ?? data?['id'] ?? '').toString().trim();
+    return effectiveId.startsWith('hist-nc-');
+  }
+
+  /// True when an `ncs` document is a legacy standalone NC without an audit link.
+  static bool isLegacyDirectNcMap(String docId, Map<String, dynamic>? data) {
+    if (isHistoricalImportMap(data, docId: docId)) return false;
+    final auditId = (data?['audit_id'] ?? '').toString().trim();
+    final taskKey = (data?['task_key'] ?? '').toString().trim();
+    return auditId.isEmpty && taskKey.isEmpty && !docId.contains('_');
+  }
+
+  /// Builds Firestore `ncs/{docId}` updates for manager-only IS severity,
+  /// matching `riqma-webapp` (`is_marked`, `is_note`, `is_marked_by`,
+  /// `is_marked_at`, `updated_at`) and clearing fields via `FieldValue.delete()`.
+  static Map<String, dynamic> buildIsSeverityUpdates({
+    required bool isMarked,
+    required String actorDisplay,
+    String? isNote,
+    String? updatedBy,
+  }) {
+    final trimmedNote = (isNote ?? '').trim();
+    return <String, dynamic>{
+      'is_marked': isMarked,
+      'is_note': (isMarked && trimmedNote.isNotEmpty)
+          ? trimmedNote
+          : FieldValue.delete(),
+      'is_marked_by': isMarked ? actorDisplay : FieldValue.delete(),
+      'is_marked_at':
+          isMarked ? FieldValue.serverTimestamp() : FieldValue.delete(),
+      'updated_at': FieldValue.serverTimestamp(),
+      if (updatedBy != null && updatedBy.isNotEmpty) 'updated_by': updatedBy,
+    };
+  }
+
+  /// Builds `FieldPath`-keyed task updates for `audit_submissions.audit_data.<taskKey>.*`,
+  /// safe even when [taskKey] contains dots.
+  static Map<FieldPath, dynamic> buildAuditTaskIsSeverityFields({
+    required String taskKey,
+    required bool isMarked,
+    required String actorDisplay,
+    String? isNote,
+  }) {
+    final trimmedNote = (isNote ?? '').trim();
+    return <FieldPath, dynamic>{
+      FieldPath(['audit_data', taskKey, 'is_marked']): isMarked,
+      FieldPath(['audit_data', taskKey, 'is_note']):
+          (isMarked && trimmedNote.isNotEmpty)
+              ? trimmedNote
+              : FieldValue.delete(),
+      FieldPath(['audit_data', taskKey, 'is_marked_by']):
+          isMarked ? actorDisplay : FieldValue.delete(),
+      FieldPath(['audit_data', taskKey, 'is_marked_at']):
+          isMarked ? FieldValue.serverTimestamp() : FieldValue.delete(),
+    };
+  }
+
   /// Returns a deep-copied `audit_data` map safe for Firestore persistence:
   /// clears stale NC fields on non-NC tasks and strips transient UI-only keys
   /// (`original_index`, `key`) without mutating the in-memory UI map.
-  static Map<String, dynamic> sanitizeAuditDataForSave(dynamic rawAuditData) {
+  ///
+  /// When [excludeNa] is true, tasks with status `NA` / `N/A` are omitted so
+  /// they are never saved to Firestore.
+  static Map<String, dynamic> sanitizeAuditDataForSave(
+    dynamic rawAuditData, {
+    bool excludeNa = false,
+  }) {
     if (rawAuditData is! Map) return <String, dynamic>{};
     final result = <String, dynamic>{};
     for (final entry in rawAuditData.entries) {
       final taskKey = entry.key.toString();
       final rawVal = entry.value;
       if (rawVal is Map) {
+        final statusNorm =
+            (rawVal['status'] ?? '').toString().trim().toLowerCase();
+        if (excludeNa && (statusNorm == 'na' || statusNorm == 'n/a')) {
+          continue;
+        }
         final taskCopy = Map<String, dynamic>.from(rawVal)
           ..remove('original_index')
           ..remove('key');

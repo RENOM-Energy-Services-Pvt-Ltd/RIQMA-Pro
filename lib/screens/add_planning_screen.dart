@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../services/activity_log_service.dart';
 import '../services/renom_auth_service.dart';
 import '../utils/canonical_schema.dart';
+import '../widgets/renom_loading_indicator.dart';
 import '../widgets/searchable_dropdown.dart';
 
 class AddPlanningScreen extends StatefulWidget {
@@ -331,7 +332,11 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
                     ),
                   ),
                   child: _isLoading
-                      ? const CircularProgressIndicator(color: Colors.white)
+                      ? const RenomLoadingIndicator(
+                          size: 22,
+                          primaryColor: Colors.white,
+                          accentColor: Colors.white70,
+                        )
                       : const Text(
                           'Save Plan',
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
@@ -350,7 +355,7 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
       stream: FirebaseFirestore.instance.collection('states').snapshots(),
       builder: (context, snapshot) {
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(child: RenomLoadingIndicator(size: 32));
         }
         
         final states = snapshot.data!.docs;
@@ -420,7 +425,7 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
           .snapshots(),
       builder: (context, snapshot) {
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(child: RenomLoadingIndicator(size: 32));
         }
         
         final sites = snapshot.data!.docs;
@@ -481,7 +486,7 @@ class _AddPlanningScreenState extends State<AddPlanningScreen> {
       stream: FirebaseFirestore.instance.collection('turbinemodel').snapshots(),
       builder: (context, snapshot) {
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(child: RenomLoadingIndicator(size: 32));
         }
         
         final allModels = snapshot.data!.docs;

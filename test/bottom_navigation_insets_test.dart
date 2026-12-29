@@ -56,8 +56,8 @@ void main() {
                     label: 'Audit',
                   ),
                   FlipkartNavItem(
-                    icon: Icons.fact_check_outlined,
-                    label: 'NC Review',
+                    icon: Icons.rate_review_outlined,
+                    label: 'Review',
                     badgeCount: 3,
                   ),
                   FlipkartNavItem(

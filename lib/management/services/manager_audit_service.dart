@@ -8,6 +8,142 @@ import '../../services/firestore_collection_cache.dart';
 import '../../utils/canonical_schema.dart';
 import 'manager_mis_sync_service.dart';
 
+/// Feature-flag and rollout configuration for manager-only IS Severity
+/// stored at `app_config/is_severity_config` (1:1 `riqma-webapp` parity).
+class IsSeverityConfig {
+  final bool enabled;
+  final String rolloutMode; // 'all' | 'pilot'
+  final List<String> pilotEmails;
+
+  const IsSeverityConfig({
+    this.enabled = true,
+    this.rolloutMode = 'all',
+    this.pilotEmails = const <String>[],
+  });
+
+  bool get isPilotMode => rolloutMode.trim().toLowerCase() == 'pilot';
+
+  bool isEmailInPilot(String? email) {
+    final normalized = (email ?? '').trim().toLowerCase();
+    if (normalized.isEmpty) return false;
+    return pilotEmails.any((e) => e.trim().toLowerCase() == normalized);
+  }
+
+  bool isAllowedForUser({required AppUserRole role, String? email}) {
+    if (!ManagerAuditService.isManagerOrAdminRole(role)) return false;
+    if (!enabled) return false;
+    if (isPilotMode) return isEmailInPilot(email);
+    return true;
+  }
+
+  factory IsSeverityConfig.fromMap(Map<String, dynamic>? data) {
+    if (data == null || data.isEmpty) {
+      return const IsSeverityConfig();
+    }
+    final rawMode = (data['rollout_mode'] ?? data['rolloutMode'] ?? 'all')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final mode = rawMode == 'pilot' ? 'pilot' : 'all';
+    final rawEmails =
+        (data['pilot_emails'] ?? data['pilotEmails']) as List<dynamic>? ??
+            const <dynamic>[];
+    final emails = rawEmails
+        .map((e) => e.toString().trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+
+    return IsSeverityConfig(
+      enabled: data['enabled'] is! bool || data['enabled'] as bool,
+      rolloutMode: mode,
+      pilotEmails: List<String>.unmodifiable(emails),
+    );
+  }
+}
+
+/// Option entry for the Manager Audit Review NC Category dropdown.
+class NcCategoryOption {
+  final String id;
+  final String name;
+  final bool isWorkmanPenalty;
+  final int order;
+
+  const NcCategoryOption({
+    required this.id,
+    required this.name,
+    this.isWorkmanPenalty = false,
+    this.order = 999,
+  });
+}
+
+/// Option entry for the Manager Audit Review Root Cause dropdown.
+class RootCauseOption {
+  final String id;
+  final String label;
+
+  const RootCauseOption({
+    required this.id,
+    required this.label,
+  });
+}
+
+/// Loaded dropdown option catalogs for Manager Audit Review.
+class MasterReviewOptions {
+  final List<NcCategoryOption> ncCategories;
+  final List<RootCauseOption> rootCauses;
+
+  const MasterReviewOptions({
+    required this.ncCategories,
+    required this.rootCauses,
+  });
+
+  Map<String, bool> get workmanPenaltyMap => <String, bool>{
+        for (final cat in ncCategories) ...{
+          if (cat.id.isNotEmpty) cat.id.toLowerCase(): cat.isWorkmanPenalty,
+          if (cat.name.isNotEmpty) cat.name.toLowerCase(): cat.isWorkmanPenalty,
+        },
+      };
+}
+
+/// Editable task-level fields modified during Manager Audit Review.
+class ManagerTaskEdit {
+  final String? observation;
+  final String? severity;
+  final String? ncCategory;
+  final String? ncCategoryId;
+  final String? rootCause;
+  final String? rootCauseId;
+
+  const ManagerTaskEdit({
+    this.observation,
+    this.severity,
+    this.ncCategory,
+    this.ncCategoryId,
+    this.rootCause,
+    this.rootCauseId,
+  });
+
+  ManagerTaskEdit copyWith({
+    String? observation,
+    String? severity,
+    String? ncCategory,
+    String? ncCategoryId,
+    String? rootCause,
+    String? rootCauseId,
+  }) {
+    return ManagerTaskEdit(
+      observation: observation ?? this.observation,
+      severity: severity ?? this.severity,
+      ncCategory: ncCategory ?? this.ncCategory,
+      ncCategoryId: ncCategoryId ?? this.ncCategoryId,
+      rootCause: rootCause ?? this.rootCause,
+      rootCauseId: rootCauseId ?? this.rootCauseId,
+    );
+  }
+}
+
 /// Review queue buckets for submitted audits.
 enum AuditReviewBucket {
   pendingReview,
@@ -87,6 +223,18 @@ class AuditTaskEntry {
   /// Standardized hierarchical NC Unique ID (only present on Not OK checkpoints).
   final String ncUniqueId;
 
+  /// Manager-only IS severity flag.
+  final bool isMarked;
+
+  /// Optional internal note recorded when marking IS severity.
+  final String isNote;
+
+  /// Display name of the manager who marked IS severity.
+  final String isMarkedBy;
+
+  /// Timestamp when IS severity was marked.
+  final DateTime? isMarkedAt;
+
   /// Creates an [AuditTaskEntry].
   const AuditTaskEntry({
     required this.key,
@@ -112,6 +260,10 @@ class AuditTaskEntry {
     required this.adminStatus,
     required this.adminRemarks,
     this.ncUniqueId = '',
+    this.isMarked = false,
+    this.isNote = '',
+    this.isMarkedBy = '',
+    this.isMarkedAt,
   });
 
   /// True when checkpoint failed.
@@ -291,6 +443,10 @@ class AuditSubmissionItem {
           adminStatus: t['admin_status']?.toString().trim(),
           adminRemarks: t['admin_remarks']?.toString().trim(),
           ncUniqueId: CanonicalSchema.readNcUniqueId(t),
+          isMarked: t['is_marked'] == true,
+          isNote: (t['is_note'] ?? '').toString().trim(),
+          isMarkedBy: (t['is_marked_by'] ?? '').toString().trim(),
+          isMarkedAt: CanonicalSchema.parseDate(t['is_marked_at']),
         ),
       );
     }
@@ -405,8 +561,330 @@ class ManagerAuditService {
   static final ManagerAuditService instance = ManagerAuditService._();
 
   static const int _maxBatchOps = 400;
+  static const List<String> _defaultRootCauses = <String>[
+    'Workmanship',
+    'Material Defect',
+    'Process Gap',
+    'Lack of Supervision',
+    'Training Gap',
+    'Design Issue',
+    'Environmental',
+    'Aging / Wear & Tear',
+    'Other',
+  ];
 
   final Map<String, String> _siteToStateFallback = <String, String>{};
+  IsSeverityConfig? _isSeverityConfigCache;
+
+  /// Returns true for roles allowed to manage IS severity.
+  static bool isManagerOrAdminRole(AppUserRole role) {
+    return role == AppUserRole.manager ||
+        role == AppUserRole.admin ||
+        role == AppUserRole.superadmin;
+  }
+
+  /// Loads `app_config/is_severity_config` with offline default fallback.
+  Future<IsSeverityConfig> getIsSeverityConfig({
+    FirebaseFirestore? firestore,
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh && _isSeverityConfigCache != null) {
+      return _isSeverityConfigCache!;
+    }
+    final db = firestore ?? FirebaseFirestore.instance;
+    try {
+      final doc = await db
+          .collection('app_config')
+          .doc('is_severity_config')
+          .get()
+          .timeout(const Duration(seconds: 6));
+      final config = IsSeverityConfig.fromMap(doc.data());
+      _isSeverityConfigCache = config;
+      return config;
+    } catch (e) {
+      debugPrint('ManagerAuditService: is_severity_config load notice: $e');
+      return _isSeverityConfigCache ?? const IsSeverityConfig();
+    }
+  }
+
+  /// Checks whether [role]/[email] may toggle manager-only IS severity.
+  Future<bool> canUserAccessIsSeverity({
+    required AppUserRole role,
+    String? email,
+    FirebaseFirestore? firestore,
+  }) async {
+    if (!isManagerOrAdminRole(role)) return false;
+    final config = await getIsSeverityConfig(firestore: firestore);
+    return config.isAllowedForUser(role: role, email: email);
+  }
+
+  /// Loads `nc_categories` and `audit_configs/root_causes` catalogs for dropdown editing.
+  Future<MasterReviewOptions> loadMasterReviewOptions({
+    FirebaseFirestore? firestore,
+  }) async {
+    final db = firestore ?? FirebaseFirestore.instance;
+    final ncCategories = <NcCategoryOption>[];
+    final rootCauses = <RootCauseOption>[];
+
+    try {
+      final catSnap = await db
+          .collection('nc_categories')
+          .get()
+          .timeout(const Duration(seconds: 8));
+      for (final doc in catSnap.docs) {
+        final d = doc.data();
+        final name = CanonicalSchema.firstNonEmpty([
+          d['name'],
+          d['label'],
+          d['nc_category'],
+        ], ignorePlaceholder: false);
+        if (name.isEmpty) continue;
+        final isPenalty = d['is_workman_penalty'] == true ||
+            d['workman_penalty'] == true ||
+            d['affects_workman'] == true ||
+            d['deduct_workman'] == true;
+        final orderVal = d['order'] ?? d['sort_order'] ?? 999;
+        final order = orderVal is num
+            ? orderVal.toInt()
+            : int.tryParse(orderVal.toString()) ?? 999;
+        ncCategories.add(
+          NcCategoryOption(
+            id: doc.id,
+            name: name,
+            isWorkmanPenalty: isPenalty,
+            order: order,
+          ),
+        );
+        CanonicalSchema.registerMasterLabel('nc_category', doc.id, name);
+      }
+      ncCategories.sort((a, b) {
+        final ordCmp = a.order.compareTo(b.order);
+        if (ordCmp != 0) return ordCmp;
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+    } catch (e) {
+      debugPrint('ManagerAuditService: nc_categories load notice: $e');
+    }
+
+    try {
+      final rcDoc = await db
+          .collection('audit_configs')
+          .doc('root_causes')
+          .get()
+          .timeout(const Duration(seconds: 6));
+      final data = rcDoc.data();
+      if (data != null) {
+        final items = data['items'];
+        if (items is Iterable) {
+          for (final entry in items) {
+            if (entry is Map) {
+              final id = (entry['id'] ?? '').toString().trim();
+              final label =
+                  (entry['label'] ?? entry['name'] ?? '').toString().trim();
+              if (label.isNotEmpty) {
+                rootCauses.add(RootCauseOption(id: id, label: label));
+                if (id.isNotEmpty) {
+                  CanonicalSchema.registerMasterLabel('root_cause', id, label);
+                }
+              }
+            } else {
+              final label = entry?.toString().trim() ?? '';
+              if (label.isNotEmpty) {
+                rootCauses.add(RootCauseOption(id: '', label: label));
+              }
+            }
+          }
+        }
+        if (rootCauses.isEmpty && data['values'] is Iterable) {
+          for (final v in data['values'] as Iterable) {
+            final label = v?.toString().trim() ?? '';
+            if (label.isNotEmpty) {
+              rootCauses.add(RootCauseOption(id: '', label: label));
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('ManagerAuditService: root_causes load notice: $e');
+    }
+
+    if (rootCauses.isEmpty) {
+      for (final label in _defaultRootCauses) {
+        rootCauses.add(RootCauseOption(id: '', label: label));
+      }
+    }
+
+    return MasterReviewOptions(
+      ncCategories: ncCategories,
+      rootCauses: rootCauses,
+    );
+  }
+
+  /// Persists Manager edits (`observation`, `severity`, `nc_category`, `root_cause`)
+  /// using `FieldPath` (safe for dotted task keys) and mirrors to `ncs/{auditId}_{taskKey}`
+  /// when present or when [alsoSyncApprovedNc] is true.
+  Future<void> updateTaskDetails({
+    required String auditId,
+    required String taskKey,
+    String? observation,
+    String? severity,
+    String? ncCategory,
+    String? ncCategoryId,
+    String? rootCause,
+    String? rootCauseId,
+    bool alsoSyncApprovedNc = false,
+    FirebaseFirestore? firestore,
+  }) async {
+    final db = firestore ?? FirebaseFirestore.instance;
+    final auditUpdates = <Object, Object?>{};
+    final ncUpdates = <String, dynamic>{};
+
+    if (observation != null) {
+      final cleanObs = observation.trim();
+      auditUpdates[FieldPath(['audit_data', taskKey, 'observation'])] = cleanObs;
+      ncUpdates[CanonicalSchema.observation] = cleanObs;
+    }
+
+    if (severity != null) {
+      final normSev = ManagerMisSyncService.normalizeSeverity(severity);
+      auditUpdates[FieldPath(['audit_data', taskKey, 'severity'])] = normSev;
+      auditUpdates[FieldPath(['audit_data', taskKey, 'sub_status'])] = normSev;
+      auditUpdates[FieldPath(['audit_data', taskKey, 'rating_category'])] =
+          normSev;
+      ncUpdates[CanonicalSchema.severity] = normSev;
+      ncUpdates['sub_status'] = normSev;
+      ncUpdates['rating_category'] = normSev;
+    }
+
+    if (ncCategory != null) {
+      final cleanCat = ncCategory.trim();
+      final cleanCatId = (ncCategoryId ?? '').trim();
+      auditUpdates[FieldPath(['audit_data', taskKey, 'nc_category'])] = cleanCat;
+      auditUpdates[
+        FieldPath(['audit_data', taskKey, CanonicalSchema.ncCategoryId])
+      ] = cleanCatId.isNotEmpty ? cleanCatId : FieldValue.delete();
+      ncUpdates[CanonicalSchema.ncCategory] = cleanCat;
+      ncUpdates[CanonicalSchema.ncCategoryId] =
+          cleanCatId.isNotEmpty ? cleanCatId : FieldValue.delete();
+    }
+
+    if (rootCause != null) {
+      final cleanRc = rootCause.trim();
+      final cleanRcId = (rootCauseId ?? '').trim();
+      auditUpdates[FieldPath(['audit_data', taskKey, 'root_cause'])] = cleanRc;
+      auditUpdates[
+        FieldPath(['audit_data', taskKey, CanonicalSchema.rootCauseId])
+      ] = cleanRcId.isNotEmpty ? cleanRcId : FieldValue.delete();
+      ncUpdates[CanonicalSchema.rootCause] = cleanRc;
+      ncUpdates[CanonicalSchema.rootCauseId] =
+          cleanRcId.isNotEmpty ? cleanRcId : FieldValue.delete();
+    }
+
+    if (auditUpdates.isEmpty) return;
+
+    await db.collection('audit_submissions').doc(auditId).update(auditUpdates);
+
+    final ncRef = db.collection('ncs').doc('${auditId}_$taskKey');
+    if (ncUpdates.isNotEmpty) {
+      try {
+        final ncSnap = await ncRef.get();
+        if (ncSnap.exists || alsoSyncApprovedNc) {
+          ncUpdates['updated_at'] = FieldValue.serverTimestamp();
+          await ncRef.set(ncUpdates, SetOptions(merge: true));
+        }
+      } catch (e) {
+        debugPrint('ManagerAuditService: nc mirror notice ($auditId/$taskKey): $e');
+      }
+    }
+  }
+
+  /// Toggles manager-only IS severity on a task with exact `riqma-webapp` parity:
+  /// updates `audit_submissions`, `ncs/{auditId}_{taskKey}` (if present),
+  /// `SQA RIQMA MIS/{auditId}_{taskKey}` (if present), and writes a
+  /// `manager_only: true` activity log entry.
+  Future<void> toggleTaskIsSeverity({
+    required String auditId,
+    required String taskKey,
+    required bool isMarked,
+    required UserSession actor,
+    String? isNote,
+    FirebaseFirestore? firestore,
+  }) async {
+    if (!isManagerOrAdminRole(actor.role)) {
+      throw StateError('Only managers or admins can update IS severity.');
+    }
+    final db = firestore ?? FirebaseFirestore.instance;
+    final allowed = await canUserAccessIsSeverity(
+      role: actor.role,
+      email: actor.email,
+      firestore: db,
+    );
+    if (!allowed) {
+      throw StateError('IS severity feature is not enabled for this user.');
+    }
+
+    final trimmedNote = (isNote ?? '').trim();
+    final actorDisplay = actor.name.trim().isNotEmpty
+        ? actor.name.trim()
+        : (actor.email.trim().isNotEmpty ? actor.email.trim() : actor.actorId);
+
+    final ncId = '${auditId}_$taskKey';
+    final auditRef = db.collection('audit_submissions').doc(auditId);
+    final ncRef = db.collection('ncs').doc(ncId);
+
+    final auditFields = CanonicalSchema.buildAuditTaskIsSeverityFields(
+      taskKey: taskKey,
+      isMarked: isMarked,
+      isNote: trimmedNote,
+      actorDisplay: actorDisplay,
+    );
+    await auditRef.update(Map<Object, Object?>.from(auditFields));
+
+    try {
+      final ncSnap = await ncRef.get();
+      if (ncSnap.exists) {
+        await ncRef.update(
+          CanonicalSchema.buildIsSeverityUpdates(
+            isMarked: isMarked,
+            isNote: trimmedNote,
+            actorDisplay: actorDisplay,
+            updatedBy: actor.actorId,
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('ManagerAuditService: IS ncs update notice ($ncId): $e');
+    }
+
+    await ManagerMisSyncService.instance.syncIsSeverityToMis(
+      auditId: auditId,
+      taskKey: taskKey,
+      isMarked: isMarked,
+      isNote: trimmedNote,
+      actorDisplay: actorDisplay,
+      firestore: db,
+    );
+
+    if (firestore == null) {
+      await ActivityLogService.instance.logActivity(
+        actionType: 'IS_SEVERITY',
+        description: isMarked
+            ? 'Manager $actorDisplay marked NC #$ncId as IS severity'
+            : 'Manager $actorDisplay unmarked IS severity on NC #$ncId',
+        metadata: <String, dynamic>{
+          'action': isMarked ? 'is_severity_marked' : 'is_severity_unmarked',
+          'manager_only': true,
+          'ncId': ncId,
+          'auditId': auditId,
+          'taskId': taskKey,
+          'isMarked': isMarked,
+          if (isMarked && trimmedNote.isNotEmpty) 'isNote': trimmedNote,
+          'actorUid': actor.actorId,
+          'actorEmail': actor.email,
+        },
+      );
+    }
+  }
 
   Future<void> _ensureLookupsLoaded() async {
     await CanonicalSchema.preloadMasterLookups();
@@ -600,8 +1078,10 @@ class ManagerAuditService {
     required UserSession reviewer,
     String? managerComment,
     Map<String, ({String status, String remarks})>? taskReviewUpdates,
+    Map<String, ManagerTaskEdit>? taskFieldEdits,
+    FirebaseFirestore? firestoreOverride,
   }) async {
-    final firestore = FirebaseFirestore.instance;
+    final firestore = firestoreOverride ?? FirebaseFirestore.instance;
     await CanonicalSchema.preloadMasterLookups(firestore: firestore);
     final docRef = firestore.collection('audit_submissions').doc(item.id);
 
@@ -612,12 +1092,63 @@ class ManagerAuditService {
         ? Map<String, dynamic>.from(rawAuditData)
         : <String, dynamic>{};
 
-    final firestoreUpdates = <String, dynamic>{};
+    final firestoreUpdates = <Object, Object?>{};
+    if (taskFieldEdits != null) {
+      for (final entry in taskFieldEdits.entries) {
+        final taskKey = entry.key;
+        final edit = entry.value;
+        final taskCopy = auditDataCopy[taskKey] is Map
+            ? Map<String, dynamic>.from(auditDataCopy[taskKey] as Map)
+            : <String, dynamic>{};
+        if (edit.observation != null) {
+          final obs = edit.observation!.trim();
+          firestoreUpdates[FieldPath(['audit_data', taskKey, 'observation'])] = obs;
+          taskCopy['observation'] = obs;
+        }
+        if (edit.severity != null) {
+          final sev = ManagerMisSyncService.normalizeSeverity(edit.severity!);
+          firestoreUpdates[FieldPath(['audit_data', taskKey, 'severity'])] = sev;
+          firestoreUpdates[FieldPath(['audit_data', taskKey, 'sub_status'])] = sev;
+          firestoreUpdates[FieldPath(['audit_data', taskKey, 'rating_category'])] = sev;
+          taskCopy['severity'] = sev;
+          taskCopy['sub_status'] = sev;
+          taskCopy['rating_category'] = sev;
+        }
+        if (edit.ncCategory != null) {
+          final cat = edit.ncCategory!.trim();
+          final catId = (edit.ncCategoryId ?? '').trim();
+          firestoreUpdates[FieldPath(['audit_data', taskKey, 'nc_category'])] = cat;
+          firestoreUpdates[FieldPath(['audit_data', taskKey, CanonicalSchema.ncCategoryId])] =
+              catId.isNotEmpty ? catId : FieldValue.delete();
+          taskCopy['nc_category'] = cat;
+          if (catId.isNotEmpty) {
+            taskCopy[CanonicalSchema.ncCategoryId] = catId;
+          } else {
+            taskCopy.remove(CanonicalSchema.ncCategoryId);
+          }
+        }
+        if (edit.rootCause != null) {
+          final rc = edit.rootCause!.trim();
+          final rcId = (edit.rootCauseId ?? '').trim();
+          firestoreUpdates[FieldPath(['audit_data', taskKey, 'root_cause'])] = rc;
+          firestoreUpdates[FieldPath(['audit_data', taskKey, CanonicalSchema.rootCauseId])] =
+              rcId.isNotEmpty ? rcId : FieldValue.delete();
+          taskCopy['root_cause'] = rc;
+          if (rcId.isNotEmpty) {
+            taskCopy[CanonicalSchema.rootCauseId] = rcId;
+          } else {
+            taskCopy.remove(CanonicalSchema.rootCauseId);
+          }
+        }
+        auditDataCopy[taskKey] = taskCopy;
+      }
+    }
     if (taskReviewUpdates != null) {
       for (final entry in taskReviewUpdates.entries) {
         final normStatus = entry.value.status.trim().toLowerCase();
-        firestoreUpdates['audit_data.${entry.key}.admin_status'] = normStatus;
-        firestoreUpdates['audit_data.${entry.key}.admin_remarks'] =
+        firestoreUpdates[FieldPath(['audit_data', entry.key, 'admin_status'])] =
+            normStatus;
+        firestoreUpdates[FieldPath(['audit_data', entry.key, 'admin_remarks'])] =
             entry.value.remarks;
         if (auditDataCopy[entry.key] is Map) {
           final taskCopy =
@@ -634,6 +1165,7 @@ class ManagerAuditService {
       auditId: item.id,
       auditDocData: updatedRaw,
       approvedByName: reviewer.name,
+      firestore: firestore,
     );
 
     final trimmedComment = (managerComment ?? '').trim();
@@ -885,6 +1417,15 @@ class ManagerAuditService {
         CanonicalSchema.auditDate: Timestamp.fromDate(auditDt),
         CanonicalSchema.closureDate:
             closureDt != null ? Timestamp.fromDate(closureDt) : null,
+        if (task['is_marked'] == true) ...<String, dynamic>{
+          'is_marked': true,
+          if ((task['is_note'] ?? '').toString().trim().isNotEmpty)
+            'is_note': task['is_note'].toString().trim(),
+          if ((task['is_marked_by'] ?? '').toString().trim().isNotEmpty)
+            'is_marked_by': task['is_marked_by'].toString().trim(),
+          if (task['is_marked_at'] != null)
+            'is_marked_at': task['is_marked_at'],
+        },
         'updated_at': FieldValue.serverTimestamp(),
       };
     }
@@ -935,12 +1476,14 @@ class ManagerAuditService {
     required UserSession reviewer,
     required String managerComment,
     Map<String, ({String status, String remarks})>? taskReviewUpdates,
+    Map<String, ManagerTaskEdit>? taskFieldEdits,
+    FirebaseFirestore? firestoreOverride,
   }) async {
-    final firestore = FirebaseFirestore.instance;
+    final firestore = firestoreOverride ?? FirebaseFirestore.instance;
     final docRef = firestore.collection('audit_submissions').doc(item.id);
     final trimmedComment = managerComment.trim();
 
-    final updates = <String, dynamic>{
+    final updates = <Object, Object?>{
       'status': 'correction',
       'admin_status': 'correction',
       'manager_status': 'correction',
@@ -951,11 +1494,43 @@ class ManagerAuditService {
       'reviewed_at': FieldValue.serverTimestamp(),
     };
 
+    if (taskFieldEdits != null) {
+      for (final entry in taskFieldEdits.entries) {
+        final taskKey = entry.key;
+        final edit = entry.value;
+        if (edit.observation != null) {
+          updates[FieldPath(['audit_data', taskKey, 'observation'])] =
+              edit.observation!.trim();
+        }
+        if (edit.severity != null) {
+          final sev = ManagerMisSyncService.normalizeSeverity(edit.severity!);
+          updates[FieldPath(['audit_data', taskKey, 'severity'])] = sev;
+          updates[FieldPath(['audit_data', taskKey, 'sub_status'])] = sev;
+          updates[FieldPath(['audit_data', taskKey, 'rating_category'])] = sev;
+        }
+        if (edit.ncCategory != null) {
+          final cat = edit.ncCategory!.trim();
+          final catId = (edit.ncCategoryId ?? '').trim();
+          updates[FieldPath(['audit_data', taskKey, 'nc_category'])] = cat;
+          updates[FieldPath(['audit_data', taskKey, CanonicalSchema.ncCategoryId])] =
+              catId.isNotEmpty ? catId : FieldValue.delete();
+        }
+        if (edit.rootCause != null) {
+          final rc = edit.rootCause!.trim();
+          final rcId = (edit.rootCauseId ?? '').trim();
+          updates[FieldPath(['audit_data', taskKey, 'root_cause'])] = rc;
+          updates[FieldPath(['audit_data', taskKey, CanonicalSchema.rootCauseId])] =
+              rcId.isNotEmpty ? rcId : FieldValue.delete();
+        }
+      }
+    }
+
     if (taskReviewUpdates != null) {
       for (final entry in taskReviewUpdates.entries) {
-        updates['audit_data.${entry.key}.admin_status'] =
+        updates[FieldPath(['audit_data', entry.key, 'admin_status'])] =
             entry.value.status.trim().toLowerCase();
-        updates['audit_data.${entry.key}.admin_remarks'] = entry.value.remarks;
+        updates[FieldPath(['audit_data', entry.key, 'admin_remarks'])] =
+            entry.value.remarks;
       }
     }
 

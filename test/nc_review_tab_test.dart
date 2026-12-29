@@ -81,9 +81,9 @@ void main() {
                     label: 'Audit',
                   ),
                   FlipkartNavItem(
-                    icon: Icons.fact_check_outlined,
-                    activeIcon: Icons.fact_check_rounded,
-                    label: 'NC Review',
+                    icon: Icons.rate_review_outlined,
+                    activeIcon: Icons.rate_review_rounded,
+                    label: 'Review',
                     badgeCount: badgeCount,
                   ),
                   const FlipkartNavItem(
@@ -99,7 +99,7 @@ void main() {
 
       await tester.pumpWidget(buildShell(5));
       await tester.pump();
-      expect(find.text('NC Review'), findsOneWidget);
+      expect(find.text('Review'), findsOneWidget);
       expect(find.text('5'), findsOneWidget);
       final navRect = tester.getRect(find.byType(FlipkartBottomNavBar));
       expect(
@@ -213,6 +213,14 @@ void main() {
       expect(find.text('NC Queue'), findsOneWidget);
       expect(find.text('OMS Dashboard'), findsOneWidget);
       expect(find.text('Scorecard'), findsOneWidget);
+      expect(find.text('Madhya Pradesh'), findsOneWidget);
+      await tester.tap(find.text('Madhya Pradesh'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Ghatiya'), findsOneWidget);
+      await tester.tap(find.text('Ghatiya'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('WTG-GHA-01 (Ghatiya)'), findsOneWidget);
 
       await tester.tap(find.text('OMS Dashboard'));

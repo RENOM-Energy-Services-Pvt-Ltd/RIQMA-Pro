@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../services/audit_manager.dart';
 import '../utils/task_model_filter.dart';
+import '../widgets/renom_loading_indicator.dart';
 import 'audit_task_screen.dart';
 
 /// A searchable task item with all metadata needed for display and navigation.
@@ -693,10 +694,7 @@ class _AuditSearchScreenState extends State<AuditSearchScreen>
                                 child: SizedBox(
                                   width: 20,
                                   height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Color(0xFF00897B),
-                                  ),
+                                  child: RenomLoadingIndicator(size: 20),
                                 ),
                               )
                             : const Icon(

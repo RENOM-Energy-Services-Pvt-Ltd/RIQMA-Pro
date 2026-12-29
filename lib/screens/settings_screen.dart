@@ -12,6 +12,7 @@ import '../providers/app_settings_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/app_update_service.dart';
 import '../services/audit_manager.dart';
+import '../widgets/renom_loading_indicator.dart';
 import '../widgets/update_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -213,7 +214,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ? const SizedBox(
                     width: 20,
                     height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: RenomLoadingIndicator(size: 20),
                   )
                 : const Icon(Icons.chevron_right),
             onTap: _isCheckingUpdate ? null : _checkForUpdate,
@@ -336,7 +337,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? const SizedBox(
                           width: 20,
                           height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: RenomLoadingIndicator(size: 20),
                         )
                       : const Icon(Icons.chevron_right),
                   onTap: _isCheckingUpdate ? null : _checkForUpdate,
@@ -375,7 +376,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (!snapshot.hasData) {
           return const Padding(
             padding: EdgeInsets.all(16),
-            child: Center(child: CircularProgressIndicator()),
+            child: Center(child: RenomLoadingIndicator(size: 32)),
           );
         }
 
@@ -703,7 +704,7 @@ class _PendingChecklistsDialogState extends State<_PendingChecklistsDialog> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          CircularProgressIndicator(),
+                          RenomLoadingIndicator(size: 38),
                           SizedBox(height: 16),
                           Text(
                             'Scanning device storage for incomplete checklists...',

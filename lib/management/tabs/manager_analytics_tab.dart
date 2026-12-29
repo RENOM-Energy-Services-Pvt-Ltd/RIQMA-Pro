@@ -543,6 +543,7 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
     List<AuditorPerformanceStat> stats,
   ) {
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppDesignTokens.cardSurface(context),
@@ -550,6 +551,7 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
         border: Border.all(color: AppDesignTokens.hairlineBorder(context)),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = 0; i < stats.length && i < 10; i++) ...[
             if (i > 0) const Divider(height: 18),
@@ -608,6 +610,7 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
     final brand = AppDesignTokens.brandColor(context);
 
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppDesignTokens.cardSurface(context),
@@ -615,6 +618,7 @@ class _ManagerAnalyticsTabState extends State<ManagerAnalyticsTab> {
         border: Border.all(color: AppDesignTokens.hairlineBorder(context)),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = 0; i < categories.length; i++) ...[
             if (i > 0) const SizedBox(height: 12),

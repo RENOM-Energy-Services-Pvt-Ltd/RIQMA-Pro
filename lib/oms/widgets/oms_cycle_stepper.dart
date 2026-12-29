@@ -8,11 +8,13 @@ class OmsCycleStepper extends StatelessWidget {
   final NcWorkflowStage stage;
   final List<NcWorkflowHistoryEntry> history;
   final bool showHistoryButton;
+  final bool requiresManagerApproval;
 
   const OmsCycleStepper({
     required this.stage,
     required this.history,
     this.showHistoryButton = true,
+    this.requiresManagerApproval = true,
     super.key,
   });
 
@@ -21,25 +23,25 @@ class OmsCycleStepper extends StatelessWidget {
     BuildContext context, {
     required NcWorkflowStage stage,
     required List<NcWorkflowHistoryEntry> history,
+    bool requiresManagerApproval = true,
   }) {
     OmsCycleStepper(
       stage: stage,
       history: history,
       showHistoryButton: false,
+      requiresManagerApproval: requiresManagerApproval,
     )._showHistorySheet(context);
   }
 
-  static const List<String> _labels = [
-    'Engineer',
-    'Incharge',
-    'Auditor',
-    'Manager',
-  ];
+  List<String> get _stepLabels => requiresManagerApproval
+      ? const ['Engineer', 'Incharge', 'Auditor', 'Manager']
+      : const ['Engineer', 'Incharge', 'Auditor'];
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final activeStep = stage.stepIndex; // 1..4
+    final labels = _stepLabels;
+    final activeStep = stage.stepIndex.clamp(1, labels.length);
     final isAllDone = stage.isClosed;
 
     return Column(
@@ -47,19 +49,19 @@ class OmsCycleStepper extends StatelessWidget {
       children: [
         Row(
           children: [
-            for (var i = 0; i < 4; i++) ...[
+            for (var i = 0; i < labels.length; i++) ...[
               Expanded(
                 child: _buildStepNode(
                   context: context,
                   stepNumber: i + 1,
-                  label: _labels[i],
+                  label: labels[i],
                   isCompleted: isAllDone || (i + 1) < activeStep,
                   isActive: !isAllDone && (i + 1) == activeStep,
                   isRework: !isAllDone && (i + 1) == activeStep && stage.isRework,
                   isDark: isDark,
                 ),
               ),
-              if (i < 3)
+              if (i < labels.length - 1)
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.only(bottom: 18),

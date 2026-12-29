@@ -21,6 +21,7 @@ import '../utils/audit_storage_path_helper.dart';
 import '../utils/canonical_schema.dart';
 import '../utils/task_model_filter.dart';
 import '../widgets/audit_card_widget.dart';
+import '../widgets/renom_loading_indicator.dart';
 import 'audit/add_new_nc_screen.dart';
 import 'audit_search_screen.dart';
 import 'audit_sub_categories_screen.dart';
@@ -64,6 +65,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
   bool _stream1Loaded = false;
   bool _stream2Loaded = false;
   bool _isSubmitting = false; // Re-entrancy guard against double submission
+  bool _isOpeningCategory = false;
 
   // Cached task IDs & calculated progress stats per category to load all cards together
   final Map<String, List<String>> _categoryTaskIds = {};
@@ -338,7 +340,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
       builder: (context) => const AlertDialog(
         content: Row(
           children: [
-            CircularProgressIndicator(),
+            RenomLoadingIndicator(size: 28),
             SizedBox(width: 20),
             Text('Validating completeness...'),
           ],
@@ -1198,7 +1200,10 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
         }
       }
 
-      final sanitizedAuditData = CanonicalSchema.sanitizeAuditDataForSave(finalData);
+      final sanitizedAuditData = CanonicalSchema.sanitizeAuditDataForSave(
+        finalData,
+        excludeNa: true,
+      );
       for (final entry in sanitizedAuditData.entries) {
         final val = entry.value;
         if (val is Map<String, dynamic>) {
@@ -1543,7 +1548,7 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
       builder: (context) => const AlertDialog(
         content: Row(
           children: [
-            CircularProgressIndicator(),
+            RenomLoadingIndicator(size: 28),
             SizedBox(width: 20),
             Text('Calculating completeness...', style: TextStyle(fontFamily: 'Outfit')),
           ],
@@ -1659,19 +1664,31 @@ class _AuditMainCategoriesScreenState extends State<AuditMainCategoriesScreen> {
           ok: ok,
           notOk: notOk,
           pending: pending,
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (context) => AuditSubCategoriesScreen(
-                  parentCategoryName: categoryName,
-                  mainCategoryRef: doc.reference,
-                  turbineModelRef: widget.turbineModelRef,
-                  turbineId: widget.turbineId,
-                  draftId: uniqueDraftId,
+          onTap: () async {
+            if (_isOpeningCategory) return;
+            _isOpeningCategory = true;
+            try {
+              await RenomLoadingOverlay.showFor(
+                context,
+                message: 'Loading $categoryName...',
+              );
+              if (!context.mounted) return;
+              await Navigator.push<void>(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (context) => AuditSubCategoriesScreen(
+                    parentCategoryName: categoryName,
+                    mainCategoryRef: doc.reference,
+                    turbineModelRef: widget.turbineModelRef,
+                    turbineId: widget.turbineId,
+                    draftId: uniqueDraftId,
+                  ),
                 ),
-              ),
-            ).then((_) => _recalculateStatsFromLocal());
+              );
+              if (mounted) _recalculateStatsFromLocal();
+            } finally {
+              _isOpeningCategory = false;
+            }
           },
           onAddNewNc: () => _openAddNewNcModal(doc),
           onViewCustomNcs: _customNcsFor(doc.id).isEmpty ? null : () => _showCustomNcList(doc),

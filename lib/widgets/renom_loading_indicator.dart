@@ -5,6 +5,90 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/design/app_design_tokens.dart';
 
+/// Instant non-dismissible overlay displaying [RenomWorkspaceLoader] for a
+/// deterministic minimum duration before route transitions.
+class RenomLoadingOverlay {
+  RenomLoadingOverlay._();
+
+  /// Default display duration for category/screen transitions.
+  @visibleForTesting
+  static Duration defaultTransitionDuration = const Duration(seconds: 1);
+
+  /// Shows the custom Renom loading overlay immediately, waits for [duration]
+  /// (defaults to [defaultTransitionDuration]), and closes it cleanly.
+  static Future<void> showFor(
+    BuildContext context, {
+    String message = 'Loading...',
+    Duration? duration,
+  }) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    var closed = false;
+
+    final dialogFuture = showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierLabel: 'Loading',
+      barrierColor: Colors.black.withValues(alpha: 0.45),
+      transitionDuration: Duration.zero,
+      pageBuilder: (dialogCtx, _, _) {
+        final isDark = Theme.of(dialogCtx).brightness == Brightness.dark;
+        return PopScope(
+          canPop: false,
+          child: Center(
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 28,
+                  vertical: 24,
+                ),
+                constraints: const BoxConstraints(minWidth: 180, maxWidth: 260),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1E2430) : Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.22),
+                      blurRadius: 24,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const RenomLoadingIndicator(size: 52),
+                    const SizedBox(height: 14),
+                    Text(
+                      message,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppDesignTokens.primaryText(dialogCtx),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    ).whenComplete(() {
+      closed = true;
+    });
+
+    await Future<void>.delayed(duration ?? defaultTransitionDuration);
+    if (!closed && navigator.mounted) {
+      navigator.pop();
+    }
+    await dialogFuture;
+  }
+}
+
 /// Branded lightweight wind-turbine loading indicator for RIQMA Pro.
 class RenomLoadingIndicator extends StatefulWidget {
   /// Diameter of the indicator in logical pixels.

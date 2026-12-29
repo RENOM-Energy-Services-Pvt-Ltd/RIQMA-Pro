@@ -34,6 +34,7 @@ class OmsNcMainCategoriesScreen extends StatefulWidget {
 
 class _OmsNcMainCategoriesScreenState extends State<OmsNcMainCategoriesScreen> {
   late Stream<OmsNcFeedSnapshot> _feedStream;
+  bool _isOpeningCategory = false;
 
   @override
   void initState() {
@@ -215,19 +216,30 @@ class _OmsNcMainCategoriesScreenState extends State<OmsNcMainCategoriesScreen> {
                 mcfCount: mcfCount,
                 aobsCount: aobsCount,
                 hasOpenOrRework: hasOpen,
-                onTap: () {
-                  Navigator.of(context).push(
-                    OmsPageRoute<void>(
-                      builder: (_) => OmsNcSubCategoriesScreen(
-                        userProfile: widget.userProfile,
-                        site: widget.site,
-                        turbine: widget.turbine,
-                        mainCategory: catName,
-                        initialItems: list,
-                        itemPredicate: widget.itemPredicate,
+                onTap: () async {
+                  if (_isOpeningCategory) return;
+                  _isOpeningCategory = true;
+                  try {
+                    await RenomLoadingOverlay.showFor(
+                      context,
+                      message: 'Loading $catName...',
+                    );
+                    if (!context.mounted) return;
+                    await Navigator.of(context).push(
+                      OmsPageRoute<void>(
+                        builder: (_) => OmsNcSubCategoriesScreen(
+                          userProfile: widget.userProfile,
+                          site: widget.site,
+                          turbine: widget.turbine,
+                          mainCategory: catName,
+                          initialItems: list,
+                          itemPredicate: widget.itemPredicate,
+                        ),
                       ),
-                    ),
-                  );
+                    );
+                  } finally {
+                    _isOpeningCategory = false;
+                  }
                 },
               );
             },

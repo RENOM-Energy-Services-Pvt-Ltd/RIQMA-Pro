@@ -7,13 +7,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:http/http.dart' as http;
-import 'package:lottie/lottie.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/auth/user_session_provider.dart';
 import '../services/activity_log_service.dart';
 import '../services/renom_auth_service.dart';
+import '../widgets/renom_loading_indicator.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -165,46 +165,66 @@ class _LoginScreenState extends State<LoginScreen> {
 
     final sessionProvider = context.read<UserSessionProvider>();
 
+    // Show custom loader synchronously on click (zero animation delay).
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
-
     sessionProvider.beginLoginAttempt();
 
     try {
       final email = _resolveEmail(username);
 
-      // 1. Primary: Authenticate with Firebase Authentication
-      await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: email,
-        password: password,
-      ).timeout(const Duration(seconds: 15));
-
-      // Portal sync is optional; don't block Firebase sign-in on another server.
-      unawaited(() async {
-        try {
-          await RenomAuthService.instance
-              .login(username: username, password: password)
-              .timeout(const Duration(seconds: 8));
-        } catch (fallbackErr) {
-        if (_isNetworkError(fallbackErr)) {
-          _showErrorSnackBar(_noInternetMessage);
-          return;
-        }
+      // Clear stale cached Renom session when switching accounts so role never leaks.
+      final existingRenom = RenomAuthService.instance.currentUser;
+      if (existingRenom != null &&
+          existingRenom.email.trim().toLowerCase() != email.toLowerCase() &&
+          existingRenom.username.trim().toLowerCase() != username.toLowerCase()) {
+        await RenomAuthService.instance.logout();
+        await sessionProvider.clearSession();
       }
-      }());
 
-      // Resolve role & automatically route to role workspace
-      final session = await sessionProvider.resolveAndLoadSession();
+      // 1. Primary: Authenticate with Firebase Authentication
+      await FirebaseAuth.instance
+          .signInWithEmailAndPassword(
+            email: email,
+            password: password,
+          )
+          .timeout(const Duration(seconds: 15));
+
+      // 2. Resolve authoritative role & workspace mode.
+      UserSession? session;
+      try {
+        session = await sessionProvider.resolveAndLoadSession();
+      } on UnauthorizedWorkspaceException {
+        // Fallback sync with Renom Portal API before failing role check.
+        await RenomAuthService.instance
+            .login(username: username, password: password)
+            .timeout(const Duration(seconds: 8));
+        session = await sessionProvider.resolveAndLoadSession();
+      }
+
+      // Keep Renom API synced in background without delaying workspace entry.
+      if (RenomAuthService.instance.currentUser == null ||
+          RenomAuthService.instance.currentUser!.email.trim().toLowerCase() !=
+              email.toLowerCase()) {
+        unawaited(() async {
+          try {
+            await RenomAuthService.instance
+                .login(username: username, password: password)
+                .timeout(const Duration(seconds: 8));
+          } catch (_) {}
+        }());
+      }
 
       // Log successful login
       unawaited(ActivityLogService.instance.logActivity(
         actionType: 'LOGIN',
-        description: 'User $username (${session?.roleLabel ?? 'AUDITOR'}) logged in',
+        description:
+            'User $username (${session?.roleLabel ?? 'UNKNOWN'}) logged in',
         metadata: {
           'loginMethod': 'email',
-          'workspaceMode': session?.workspaceMode.name ?? 'auditor',
+          'workspaceMode': session?.workspaceMode.name ?? 'unknown',
         },
       ));
     } on UnauthorizedWorkspaceException catch (authzErr) {
@@ -453,9 +473,10 @@ class _LoginScreenState extends State<LoginScreen> {
                       ? const SizedBox(
                           width: 18,
                           height: 18,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
+                          child: RenomLoadingIndicator(
+                            size: 18,
+                            primaryColor: Colors.white,
+                            accentColor: Colors.white70,
                           ),
                         )
                       : const Text(
@@ -802,57 +823,36 @@ class _LoginScreenState extends State<LoginScreen> {
                                             ),
                                             elevation: 0,
                                           ),
-                                          child: AnimatedSwitcher(
-                                            duration: const Duration(milliseconds: 200),
-                                            child: _isLoading
-                                                ? Row(
-                                                    key: const ValueKey('loading'),
-                                                    mainAxisSize: MainAxisSize.min,
-                                                    children: [
-                                                      Container(
-                                                        height: 34,
-                                                        width: 34,
-                                                        padding: const EdgeInsets.all(3),
-                                                        decoration: const BoxDecoration(
-                                                          color: Colors.white,
-                                                          shape: BoxShape.circle,
-                                                        ),
-                                                        child: Lottie.asset(
-                                                          'assets/animations/loading.json',
-                                                          width: 28,
-                                                          height: 28,
-                                                          repeat: true,
-                                                          fit: BoxFit.contain,
-                                                          errorBuilder: (_, __, ___) => const Padding(
-                                                            padding: EdgeInsets.all(4),
-                                                            child: CircularProgressIndicator(
-                                                              strokeWidth: 2.5,
-                                                              color: _primaryTeal,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 10),
-                                                      const Text(
-                                                        'Signing in...',
-                                                        style: TextStyle(
-                                                          fontSize: 15,
-                                                          fontWeight: FontWeight.w600,
-                                                          color: Colors.white,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  )
-                                                : const Text(
-                                                    'Login',
-                                                    key: ValueKey('label'),
-                                                    style: TextStyle(
-                                                      fontSize: 16,
-                                                      fontWeight: FontWeight.w600,
-                                                      letterSpacing: 0.3,
+                                          child: _isLoading
+                                              ? const Row(
+                                                  key: ValueKey('loading'),
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    RenomLoadingIndicator(
+                                                      size: 24,
+                                                      primaryColor: Colors.white,
+                                                      accentColor: Colors.white70,
                                                     ),
+                                                    SizedBox(width: 10),
+                                                    Text(
+                                                      'Signing in...',
+                                                      style: TextStyle(
+                                                        fontSize: 15,
+                                                        fontWeight: FontWeight.w600,
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                )
+                                              : const Text(
+                                                  'Login',
+                                                  key: ValueKey('label'),
+                                                  style: TextStyle(
+                                                    fontSize: 16,
+                                                    fontWeight: FontWeight.w600,
+                                                    letterSpacing: 0.3,
                                                   ),
-                                          ),
+                                                ),
                                         ),
                                       ),
                                     ),
@@ -893,6 +893,19 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
             ),
+            if (_isLoading)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: isDark
+                      ? Colors.black.withValues(alpha: 0.50)
+                      : Colors.white.withValues(alpha: 0.72),
+                  child: const Center(
+                    child: RenomWorkspaceLoader(
+                      message: 'Signing in...',
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

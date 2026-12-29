@@ -9,6 +9,7 @@ import '../screens/audit_main_categories_screen.dart';
 import '../services/audit_manager.dart';
 import '../services/sync_service.dart';
 import '../widgets/app_skeleton.dart';
+import '../widgets/renom_loading_indicator.dart';
 import '../widgets/searchable_dropdown.dart';
 
 class AuditTab extends StatefulWidget {
@@ -473,7 +474,7 @@ class _AuditTabState extends State<AuditTab> {
                           if (isLoading)
                             const Padding(
                               padding: EdgeInsets.all(48),
-                              child: CircularProgressIndicator(color: Color(0xFF00897B)),
+                              child: RenomLoadingIndicator(size: 40),
                             )
                           else
                             Padding(

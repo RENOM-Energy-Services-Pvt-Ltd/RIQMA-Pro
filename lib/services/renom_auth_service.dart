@@ -235,7 +235,9 @@ class RenomAuthService {
             .get()
             .timeout(const Duration(seconds: 6));
       }
-      if (querySnap.docs.isNotEmpty && _currentUser != null) {
+      if (querySnap.docs.isNotEmpty &&
+          _currentUser != null &&
+          _currentUser!.email.toLowerCase() == cached.email.toLowerCase()) {
         final fData = querySnap.docs.first.data();
         final fState = fData['assigned_state']?.toString().trim() ?? '';
         final fStateId = _parseAssignedStateId(fData);
@@ -290,6 +292,10 @@ class RenomAuthService {
             assignedSiteIds: resolvedSiteIds,
             teamType: resolvedTeamType,
           );
+          if (_currentUser == null ||
+              _currentUser!.email.toLowerCase() != cached.email.toLowerCase()) {
+            return;
+          }
           _currentUser = updated;
           userNotifier.value = updated;
           await prefs.setString(_userPrefKey, jsonEncode(updated.toJson()));

@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
 
 import '../services/photo_processing_service.dart';
+import '../widgets/renom_loading_indicator.dart';
 
 /// Lightweight custom camera screen with zoom, flash toggle, continuous/tap autofocus,
 /// compressed capture, and bottom-right timestamp + GPS watermark stamping.
@@ -466,7 +467,11 @@ class _CustomCameraScreenState extends State<CustomCameraScreen> with WidgetsBin
   Widget _buildPreviewArea() {
     if (_isInitializing) {
       return const Center(
-        child: CircularProgressIndicator(color: Colors.white),
+        child: RenomLoadingIndicator(
+          size: 40,
+          primaryColor: Colors.white,
+          accentColor: Colors.white70,
+        ),
       );
     }
 
@@ -679,10 +684,7 @@ class _CustomCameraScreenState extends State<CustomCameraScreen> with WidgetsBin
                           child: SizedBox(
                             width: 26,
                             height: 26,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.8,
-                              color: Color(0xFF00897B),
-                            ),
+                            child: RenomLoadingIndicator(size: 26),
                           ),
                         )
                       : null,

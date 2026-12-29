@@ -267,7 +267,13 @@ class OmsModernTextField extends StatelessWidget {
             label: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(label),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
                 if (isMandatory)
                   const Text(
                     ' *',
@@ -368,20 +374,28 @@ class OmsSeverityBadge extends StatelessWidget {
     super.key,
   });
 
-  Color get _color {
+  Color _color(BuildContext context) {
     switch (severity.toUpperCase()) {
       case 'CF':
         return const Color(0xFFD32F2F);
       case 'MCF':
         return const Color(0xFF1565C0);
       default:
-        return const Color(0xFF334155);
+        return Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xFFF8FAFC)
+            : const Color(0xFF000000);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = _color;
+    final c = _color(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final textColor = darkSurface
+        ? (isDark && severity.toUpperCase() != 'CF' && severity.toUpperCase() != 'MCF'
+            ? const Color(0xFF000000)
+            : Colors.white)
+        : c;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -396,7 +410,7 @@ class OmsSeverityBadge extends StatelessWidget {
         style: TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w800,
-          color: darkSurface ? Colors.white : c,
+          color: textColor,
           letterSpacing: 0.3,
         ),
       ),

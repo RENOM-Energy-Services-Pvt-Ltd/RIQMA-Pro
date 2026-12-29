@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../services/audit_nc_id_service.dart';
 import '../utils/canonical_schema.dart';
+import '../widgets/renom_loading_indicator.dart';
 
 class AuditDetailsScreen extends StatelessWidget {
   final Map<String, dynamic> auditData;
@@ -265,14 +266,8 @@ class AuditDetailsScreen extends StatelessWidget {
                                 filterQuality: FilterQuality.low,
                                 loadingBuilder: (context, child, loadingProgress) {
                                   if (loadingProgress == null) return child;
-                                  return Center(
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      value: loadingProgress.expectedTotalBytes != null
-                                          ? loadingProgress.cumulativeBytesLoaded /
-                                              loadingProgress.expectedTotalBytes!
-                                          : null,
-                                    ),
+                                  return const Center(
+                                    child: RenomLoadingIndicator(size: 24),
                                   );
                                 },
                                 errorBuilder: (context, error, stackTrace) {
@@ -506,13 +501,11 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
                 fit: BoxFit.contain,
                 loadingBuilder: (context, child, loadingProgress) {
                   if (loadingProgress == null) return child;
-                  return Center(
-                    child: CircularProgressIndicator(
-                      color: Colors.white,
-                      value: loadingProgress.expectedTotalBytes != null
-                          ? loadingProgress.cumulativeBytesLoaded /
-                              loadingProgress.expectedTotalBytes!
-                          : null,
+                  return const Center(
+                    child: RenomLoadingIndicator(
+                      size: 38,
+                      primaryColor: Colors.white,
+                      accentColor: Colors.white70,
                     ),
                   );
                 },
