@@ -60,17 +60,14 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - Removed NC Category UI, Firestore reads, and writes from Add New Checkpoint and Audit Task screens (keeping Add New NC and Closure During Audit intact)
-            - Removed Root Cause UI, Firestore reads, and writes from Add New Checkpoint and Audit Task closure screens
-            - Renamed Statistics bottom tab to NC Review and embedded the full Auditor/Manager NC Review queue and workflow with a live pending count badge
-            - Replaced default workspace and OMS loading spinners with custom animated Renom wind-turbine loader
-            - Fixed OMS blank screen when switching back from QMS Tools by preserving live feed state across tabs and using broadcast replayable streams
-            - Removed the extra AppBar icon and modernized the Auditor Dashboard with a completion ring hero, site filters, and smoother activity feed
-            - Fixed bottom system navigation bar overlaps across all shells, floating action buttons, task bars, scrollable screens, and modal sheets (Android 15/16 edge-to-edge)
-            - App-wide performance and memory optimizations: shared Firestore stream cache, incremental change parsing, lazy list virtualization, debounced search, lighter glass nav bar, and bounded thumbnail decoding
+            - Renamed NC Review tab to Review Hub with both NC Review and full portal-parity Audit Review workflows
+            - Added severity-based NC closure routing (Aobs/MCF self-closed by Auditor; CF routed to Manager) and Manager State -> Site -> Turbine approval hierarchy
+            - Merged historical standalone NCs with territorial State/Site auditor mapping and fixed empty tab filter mismatches
+            - Hardened role-wise login routing with instant custom login loader and app-wide Renom wind-turbine loading indicators (including 1s category transitions)
+            - Upgraded Manager Audit Review with inline editable Observation, NC Category, Root Cause, Severity (CF Red / MCF Blue / Aobs Black), Manager-only IS marking parity, and hidden OK/N/A checkpoints (N/A points excluded on audit submit)
+            - Updated OMS NC Workspace bottom bar with Previous, Submit, and Next buttons plus NC closure dates
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
