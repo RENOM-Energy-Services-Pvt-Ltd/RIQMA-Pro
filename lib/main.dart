@@ -34,9 +34,19 @@ Future<void> main() async {
   // 1. This MUST be the first line
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Keep decoded image cache bounded for smooth scrolling on mid-range devices.
-  PaintingBinding.instance.imageCache.maximumSize = 150;
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 60 << 20;
+  // Capture unhandled Flutter & platform async errors instead of terminating app silently.
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    debugPrint('FlutterError: ${details.exceptionAsString()}\n${details.stack}');
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    debugPrint('Unhandled async error: $error\n$stack');
+    return true;
+  };
+
+  // Keep decoded image cache bounded to prevent OOM spikes on mid-range devices.
+  PaintingBinding.instance.imageCache.maximumSize = 100;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20;
 
   // Set system UI overlay style so status bar icons are dark on light backgrounds and nav bar is native
   SystemChrome.setSystemUIOverlayStyle(
@@ -49,8 +59,12 @@ Future<void> main() async {
     ),
   );
   
-  // 2. Initialize date formatting
-  await initializeDateFormatting();
+  // 2. Initialize date formatting safely
+  try {
+    await initializeDateFormatting();
+  } catch (e) {
+    debugPrint('initializeDateFormatting error: $e');
+  }
   
   // Note: AuditManager is initialized when starting an audit with a specific draftId
   // Do NOT initialize it here without a draftId
@@ -62,19 +76,31 @@ Future<void> main() async {
 
   // 3. Register background message handler (mobile only)
   if (!kIsWeb) {
-    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+    try {
+      FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+    } catch (e) {
+      debugPrint('FirebaseMessaging.onBackgroundMessage error: $e');
+    }
   }
 
-  // 4. Enable Offline Persistence with high cache capacity (mobile only)
+  // 4. Enable Offline Persistence with bounded cache capacity (mobile only)
   if (!kIsWeb) {
-    FirebaseFirestore.instance.settings = const Settings(
-      persistenceEnabled: true,
-      cacheSizeBytes: 100 * 1024 * 1024, // 100 MB for deep offline storage
-    );
+    try {
+      FirebaseFirestore.instance.settings = const Settings(
+        persistenceEnabled: true,
+        cacheSizeBytes: 40 * 1024 * 1024, // 40 MB safe offline cache
+      );
+    } catch (e) {
+      debugPrint('Firestore settings error: $e');
+    }
   }
 
-  // 5. Initialize Renom Auth Session
-  await RenomAuthService.instance.init();
+  // 5. Initialize Renom Auth Session safely
+  try {
+    await RenomAuthService.instance.init();
+  } catch (e) {
+    debugPrint('RenomAuthService.init error: $e');
+  }
 
   // 6. Clean any stale downloaded update APKs from cache (mobile only)
   if (!kIsWeb) {

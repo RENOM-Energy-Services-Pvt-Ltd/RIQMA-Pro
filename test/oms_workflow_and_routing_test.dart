@@ -414,4 +414,59 @@ void main() {
     expect(find.text('Avg Days Close'), findsNothing);
     expect(find.text('First-Time Pass'), findsNothing);
   });
+
+  test('watchNcFeed handles rapid concurrent audit and ncs updates without ConcurrentModificationError', () async {
+    final fakeDb = FakeFirebaseFirestore();
+    final repo = OmsNcRepository.withFirestore(fakeDb);
+    const manager = OmsUserProfile(
+      uid: 'mgr-conc',
+      name: 'Manager',
+      email: 'mgr@renom.com',
+      employeeId: 'M2',
+      role: OmsUserRole.manager,
+      roleDisplay: 'Quality Manager',
+      teamType: 'management',
+      assignedState: '',
+      assignedSites: <String>[],
+    );
+
+    final emissions = <OmsNcFeedSnapshot>[];
+    final errors = <Object>[];
+    final sub = repo.watchNcFeed(manager).listen(
+      emissions.add,
+      onError: errors.add,
+    );
+
+    for (var i = 0; i < 8; i++) {
+      await fakeDb.collection('audit_submissions').doc('a_$i').set({
+        'status': 'approved',
+        'state': 'Madhya Pradesh',
+        'site': 'Dewas',
+        'turbine': 'WTG-$i',
+        'audit_data': {
+          't_$i': {
+            'status': 'Not OK',
+            'severity': 'MCF',
+            'observation': 'Issue $i',
+          },
+        },
+      });
+      await fakeDb.collection('ncs').doc('hist_$i').set({
+        'is_historical_import': true,
+        'state': 'Madhya Pradesh',
+        'site': 'Dewas',
+        'turbine': 'WTG-H$i',
+        'severity': 'Aobs',
+        'status': 'open',
+        'observation': 'Hist $i',
+      });
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await sub.cancel();
+
+    expect(errors, isEmpty);
+    expect(emissions, isNotEmpty);
+    expect(emissions.last.items.length, 16);
+  });
 }

@@ -196,15 +196,20 @@ class OmsNcRepository {
     final auditSourceStream = _useSharedCache
         ? FirestoreCollectionCache.instance.watchAuditSubmissions()
         : _firestore.collection('audit_submissions').snapshots();
-    final ncSourceStream = _firestore.collection('ncs').snapshots();
+    final ncSourceStream = _useSharedCache
+        ? FirestoreCollectionCache.instance.watchNcs()
+        : _firestore.collection('ncs').snapshots();
 
     final approvedDocsById = <String, Map<String, dynamic>>{};
     final ncItemsByAuditId = <String, List<OmsNcItem>>{};
-    final latestNcDocs = <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+    var latestNcDocs = const <QueryDocumentSnapshot<Map<String, dynamic>>>[];
     var initialized = false;
     var lastLookupGen = -1;
     var hasAuditSnap = false;
     var hasNcSnap = false;
+    var isEmitting = false;
+    var emitPending = false;
+    Timer? idleCloseTimer;
     QuerySnapshot<Map<String, dynamic>>? lastAuditSnap;
 
     void parseSingleDoc(String docId, Map<String, dynamic> data) {
@@ -253,13 +258,15 @@ class OmsNcRepository {
     StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? auditSub;
     StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? ncSub;
 
-    Future<void> emitCombined() async {
+    Future<void> runEmitOnce() async {
       if (!hasAuditSnap || !hasNcSnap || controller.isClosed) return;
       final snap = lastAuditSnap!;
+      final ncDocsSnapshot = latestNcDocs;
       if (CanonicalSchema.masterLookupsGeneration == 0) {
         await CanonicalSchema.preloadMasterLookups(firestore: _firestore);
       }
       final workmanMap = await _getWorkmanPenaltyMap();
+      if (controller.isClosed) return;
       final currentLookupGen = CanonicalSchema.masterLookupsGeneration;
 
       if (!initialized ||
@@ -299,7 +306,7 @@ class OmsNcRepository {
 
       // Merge scoped `ncs` docs: reconcile closures & include historical/standalone NCs
       // (1-to-1 parity with `riqma-webapp`).
-      for (final ncDoc in latestNcDocs) {
+      for (final ncDoc in ncDocsSnapshot) {
         final ncData = ncDoc.data();
         if (ncData['is_deleted'] == true || ncData['deleted'] == true) continue;
         final rawStatus = (ncData['status'] ?? ncData['nc_status'] ?? '')
@@ -389,8 +396,26 @@ class OmsNcRepository {
       if (!controller.isClosed) controller.add(feed);
     }
 
+    Future<void> emitCombined() async {
+      if (isEmitting) {
+        emitPending = true;
+        return;
+      }
+      isEmitting = true;
+      try {
+        do {
+          emitPending = false;
+          await runEmitOnce();
+        } while (emitPending && !controller.isClosed);
+      } finally {
+        isEmitting = false;
+      }
+    }
+
     controller = StreamController<OmsNcFeedSnapshot>.broadcast(
       onListen: () {
+        idleCloseTimer?.cancel();
+        idleCloseTimer = null;
         auditSub ??= auditSourceStream.listen(
           (snap) {
             lastAuditSnap = snap;
@@ -403,9 +428,9 @@ class OmsNcRepository {
         );
         ncSub ??= ncSourceStream.listen(
           (snap) {
-            latestNcDocs
-              ..clear()
-              ..addAll(snap.docs);
+            latestNcDocs = List<QueryDocumentSnapshot<Map<String, dynamic>>>.unmodifiable(
+              snap.docs,
+            );
             hasNcSnap = true;
             if (hasAuditSnap) {
               unawaited(emitCombined());
@@ -422,12 +447,30 @@ class OmsNcRepository {
       },
       onCancel: () {
         if (!controller.hasListener) {
-          unawaited(auditSub?.cancel());
-          unawaited(ncSub?.cancel());
-          auditSub = null;
-          ncSub = null;
-          _ncFeedStreams.remove(streamKey);
-          unawaited(controller.close());
+          if (!_useSharedCache) {
+            unawaited(auditSub?.cancel());
+            unawaited(ncSub?.cancel());
+            auditSub = null;
+            ncSub = null;
+            _ncFeedStreams.remove(streamKey);
+            if (!controller.isClosed) {
+              unawaited(controller.close());
+            }
+            return;
+          }
+          idleCloseTimer?.cancel();
+          idleCloseTimer = Timer(const Duration(seconds: 3), () {
+            if (!controller.hasListener) {
+              unawaited(auditSub?.cancel());
+              unawaited(ncSub?.cancel());
+              auditSub = null;
+              ncSub = null;
+              _ncFeedStreams.remove(streamKey);
+              if (!controller.isClosed) {
+                unawaited(controller.close());
+              }
+            }
+          });
         }
       },
     );

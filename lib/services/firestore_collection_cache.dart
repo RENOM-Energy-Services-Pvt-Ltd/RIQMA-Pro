@@ -4,7 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 /// Deduplicated, replay-capable broadcast cache for RIQMA Pro's heaviest
-/// Firestore collections (`audit_submissions` and `planning_data`).
+/// Firestore collections (`audit_submissions`, `planning_data`, and `ncs`).
 ///
 /// Sharing a single upstream snapshot listener prevents duplicate downloads,
 /// memory duplication, and UI lag across tabs and services.
@@ -18,6 +18,7 @@ class FirestoreCollectionCache {
 
   _SharedCollectionStream? _auditSubmissions;
   _SharedCollectionStream? _planningData;
+  _SharedCollectionStream? _ncs;
 
   /// Latest cached snapshot of `audit_submissions`, if received.
   QuerySnapshot<Map<String, dynamic>>? get latestAuditSubmissions =>
@@ -26,6 +27,9 @@ class FirestoreCollectionCache {
   /// Latest cached snapshot of `planning_data`, if received.
   QuerySnapshot<Map<String, dynamic>>? get latestPlanningData =>
       _planningData?.latestSnapshot;
+
+  /// Latest cached snapshot of `ncs`, if received.
+  QuerySnapshot<Map<String, dynamic>>? get latestNcs => _ncs?.latestSnapshot;
 
   /// Broadcast stream of `audit_submissions` with immediate latest-snapshot replay.
   Stream<QuerySnapshot<Map<String, dynamic>>> watchAuditSubmissions() {
@@ -45,6 +49,15 @@ class FirestoreCollectionCache {
     return _planningData!.stream;
   }
 
+  /// Broadcast stream of `ncs` with immediate latest-snapshot replay.
+  Stream<QuerySnapshot<Map<String, dynamic>>> watchNcs() {
+    _ncs ??= _SharedCollectionStream(
+      collectionName: 'ncs',
+      idleGracePeriod: _idleGracePeriod,
+    );
+    return _ncs!.stream;
+  }
+
   /// Cancels active upstream listeners and clears all cached snapshots.
   /// Should be called on logout so stale account data never leaks.
   void reset() {
@@ -52,6 +65,8 @@ class FirestoreCollectionCache {
     _auditSubmissions = null;
     _planningData?.dispose();
     _planningData = null;
+    _ncs?.dispose();
+    _ncs = null;
   }
 
   @visibleForTesting

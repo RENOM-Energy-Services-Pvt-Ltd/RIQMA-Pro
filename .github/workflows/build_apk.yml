@@ -60,12 +60,10 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - Renamed NC Review tab to Review Hub with both NC Review and full portal-parity Audit Review workflows
-            - Added severity-based NC closure routing (Aobs/MCF self-closed by Auditor; CF routed to Manager) and Manager State -> Site -> Turbine approval hierarchy
-            - Merged historical standalone NCs with territorial State/Site auditor mapping and fixed empty tab filter mismatches
-            - Hardened role-wise login routing with instant custom login loader and app-wide Renom wind-turbine loading indicators (including 1s category transitions)
-            - Upgraded Manager Audit Review with inline editable Observation, NC Category, Root Cause, Severity (CF Red / MCF Blue / Aobs Black), Manager-only IS marking parity, and hidden OK/N/A checkpoints (N/A points excluded on audit submit)
-            - Updated OMS NC Workspace bottom bar with Previous, Submit, and Next buttons plus NC closure dates
+            - Fixed Android release APK crashes by disabling aggressive R8 stripping, adding Firebase/GMS/Kotlin/Notifications ProGuard keep rules, aligning Firebase BOM to 34.19.0, and removing stale AndroidX version downgrades
+            - Fixed NC feed ConcurrentModificationError by serializing combined audit + historical NC stream emissions and snapshotting immutable doc lists
+            - Reduced Android startup RAM/OOM pressure by sharing a single cached ncs Firestore listener, deduplicating Auditor Review audit_submissions streams, and capping offline/image caches at 40 MB
+            - Added global FlutterError and PlatformDispatcher error boundaries plus guarded startup initialization in main.dart
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

@@ -9,6 +9,7 @@ import '../utils/audit_storage_path_helper.dart';
 import '../utils/canonical_schema.dart';
 import 'activity_log_service.dart';
 import 'audit_nc_id_service.dart';
+import 'firestore_collection_cache.dart';
 
 /// Audit submission validation rules stored at `audit_configs/submission_rules`.
 /// 1-to-1 parity with `riqma-webapp/lib/services/feature_flag_service.dart`.
@@ -309,16 +310,20 @@ class AuditorSubmissionRecord {
 /// Service implementing 1-to-1 parity with `riqma-webapp`'s Pending Audit
 /// Review (`AuditorDashboardScreen` + `AuditorSelfReviewScreen`) workflow.
 class AuditSelfReviewService {
-  AuditSelfReviewService._() : _firestoreOverride = null;
+  AuditSelfReviewService._()
+      : _firestoreOverride = null,
+        _useSharedCache = true;
 
   /// Injectable constructor for widget/unit tests using `FakeFirebaseFirestore`.
   AuditSelfReviewService.withFirestore(FirebaseFirestore firestore)
-      : _firestoreOverride = firestore;
+      : _firestoreOverride = firestore,
+        _useSharedCache = false;
 
   /// Shared singleton instance.
   static final AuditSelfReviewService instance = AuditSelfReviewService._();
 
   final FirebaseFirestore? _firestoreOverride;
+  final bool _useSharedCache;
   FirebaseFirestore get _firestore =>
       _firestoreOverride ?? FirebaseFirestore.instance;
 
@@ -971,13 +976,16 @@ class AuditSelfReviewService {
       );
     }
 
-    final query = hasTerritorialScope
-        ? _firestore.collection('audit_submissions')
-        : _firestore
-            .collection('audit_submissions')
-            .where('auditor_id', isEqualTo: cleanId);
+    final sourceStream = (_useSharedCache && hasTerritorialScope)
+        ? FirestoreCollectionCache.instance.watchAuditSubmissions()
+        : (hasTerritorialScope
+                ? _firestore.collection('audit_submissions')
+                : _firestore
+                    .collection('audit_submissions')
+                    .where('auditor_id', isEqualTo: cleanId))
+            .snapshots();
 
-    return query.snapshots().map((snap) {
+    return sourceStream.map((snap) {
       final records = <AuditorSubmissionRecord>[];
       for (final doc in snap.docs) {
         final data = doc.data();
@@ -1055,6 +1063,7 @@ class AuditSelfReviewService {
   }
 
   /// Watches the count of `pending_self_review` and `correction` audits for badges.
+  /// Fast-filters by status before constructing records to reduce startup RAM/CPU.
   Stream<int> watchActionNeededCount({
     required String auditorId,
     String assignedState = '',
@@ -1062,13 +1071,47 @@ class AuditSelfReviewService {
     List<String> assignedSites = const <String>[],
     List<String> assignedSiteIds = const <String>[],
   }) {
-    return watchAuditorSubmissions(
-      auditorId: auditorId,
-      assignedState: assignedState,
-      assignedStateId: assignedStateId,
-      assignedSites: assignedSites,
-      assignedSiteIds: assignedSiteIds,
-    ).map((list) => list.where((r) => r.isActionNeeded).length).distinct();
+    final cleanId = auditorId.trim();
+    final hasTerritorialScope = assignedState.trim().isNotEmpty ||
+        assignedStateId.trim().isNotEmpty ||
+        assignedSites.isNotEmpty ||
+        assignedSiteIds.isNotEmpty;
+
+    if (cleanId.isEmpty && !hasTerritorialScope) {
+      return Stream<int>.value(0);
+    }
+
+    final sourceStream = (_useSharedCache && hasTerritorialScope)
+        ? FirestoreCollectionCache.instance.watchAuditSubmissions()
+        : (hasTerritorialScope
+                ? _firestore.collection('audit_submissions')
+                : _firestore
+                    .collection('audit_submissions')
+                    .where('auditor_id', isEqualTo: cleanId))
+            .snapshots();
+
+    return sourceStream.map((snap) {
+      var count = 0;
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        final status = (data['status'] ?? '').toString().trim().toLowerCase();
+        if (status != 'pending_self_review' && status != 'correction') continue;
+        if (hasTerritorialScope) {
+          final docAuditorId = CanonicalSchema.readAuditorId(data);
+          final isOwn = cleanId.isNotEmpty && docAuditorId == cleanId;
+          final inScope = _matchesAuditorTerritorialScope(
+            data,
+            assignedState: assignedState,
+            assignedStateId: assignedStateId,
+            assignedSites: assignedSites,
+            assignedSiteIds: assignedSiteIds,
+          );
+          if (!isOwn && !inScope) continue;
+        }
+        count++;
+      }
+      return count;
+    }).distinct();
   }
 
   List<Map<String, dynamic>> _extractItemsList(
