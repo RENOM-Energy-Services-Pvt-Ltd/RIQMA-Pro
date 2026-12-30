@@ -1219,6 +1219,7 @@ class ManagerAuditService {
       if (trimmedComment.isNotEmpty) ...<String, dynamic>{
         'master_remarks': FieldValue.arrayUnion(<Map<String, dynamic>>[
           <String, dynamic>{
+            'remark': trimmedComment,
             'text': trimmedComment,
             'authorName': reviewer.name,
             'authorRole': 'manager',
@@ -1539,6 +1540,7 @@ class ManagerAuditService {
       if (trimmedComment.isNotEmpty) ...<String, dynamic>{
         'master_remarks': FieldValue.arrayUnion(<Map<String, dynamic>>[
           <String, dynamic>{
+            'remark': trimmedComment,
             'text': trimmedComment,
             'authorName': reviewer.name,
             'authorRole': 'manager',
