@@ -1574,7 +1574,7 @@ class _PortalAuditSelfReviewScreenState
     final closurePhotos = CanonicalSchema.readClosurePhotos(task);
     final isClosed = CanonicalSchema.isNcClosed(task) || CanonicalSchema.isClosedDuringAudit(task);
     final adminStatus = (task['admin_status'] ?? '').toString().trim();
-    final adminRemarks = (task['admin_remarks'] ?? '').toString().trim();
+    final adminRemarks = CanonicalSchema.readManagerRemark(task);
     final isUploading = _uploadingTaskKeys.contains(taskKey);
     final showClosure = _expandedClosureKeys.contains(taskKey) || isClosed;
 
@@ -1659,7 +1659,9 @@ class _PortalAuditSelfReviewScreenState
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
-                'Manager ($adminStatus): ${adminRemarks.isNotEmpty ? adminRemarks : 'No comment'}',
+                adminStatus.isNotEmpty
+                    ? 'Manager ($adminStatus): ${adminRemarks.isNotEmpty ? adminRemarks : 'No comment'}'
+                    : 'Manager Comment: $adminRemarks',
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,

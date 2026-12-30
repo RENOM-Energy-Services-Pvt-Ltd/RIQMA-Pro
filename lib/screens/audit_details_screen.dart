@@ -139,14 +139,14 @@ class AuditDetailsScreen extends StatelessWidget {
     
     // Manager Feedback Fields
     final adminStatus = taskData['admin_status'] as String?;
-    final adminRemarks = taskData['admin_remarks'] as String?;
+    final adminRemarks = CanonicalSchema.readManagerRemark(taskData);
 
     Color statusColor = Colors.grey;
     if (status == 'OK') statusColor = Colors.green;
     if (status == 'Not OK') statusColor = Colors.red;
 
-    final isCorrection = adminStatus == 'Correction';
-    final isApproved = adminStatus == 'Approved';
+    final isCorrection = adminStatus?.toLowerCase() == 'correction';
+    final isApproved = adminStatus?.toLowerCase() == 'approved';
     final displayObservation =
         observation.isNotEmpty ? observation : 'No NC observation recorded.';
 
@@ -324,7 +324,7 @@ class AuditDetailsScreen extends StatelessWidget {
                   ),
                 ],
               ),
-              if (isCorrection && adminRemarks != null && adminRemarks.isNotEmpty) ...[
+              if (adminRemarks.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Container(
                   width: double.infinity,

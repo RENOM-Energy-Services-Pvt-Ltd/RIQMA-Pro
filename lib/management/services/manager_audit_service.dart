@@ -441,7 +441,7 @@ class AuditSubmissionItem {
           photos: CanonicalSchema.readAuditPhotos(t),
           closurePhotos: CanonicalSchema.readClosurePhotos(t),
           adminStatus: t['admin_status']?.toString().trim(),
-          adminRemarks: t['admin_remarks']?.toString().trim(),
+          adminRemarks: CanonicalSchema.readManagerRemark(t),
           ncUniqueId: CanonicalSchema.readNcUniqueId(t),
           isMarked: t['is_marked'] == true,
           isNote: (t['is_note'] ?? '').toString().trim(),
@@ -527,7 +527,25 @@ class AuditSubmissionItem {
       auditDate: auditDate,
       rawStatus: (data['status'] ?? '').toString().trim(),
       bucket: ManagerAuditService.classifyAuditStatus(data),
-      managerComment: (data['manager_comment'] ?? '').toString().trim(),
+      managerComment: () {
+        final direct = CanonicalSchema.readManagerRemark(data);
+        if (direct.isNotEmpty) return direct;
+        final rawRemarks = data['master_remarks'];
+        if (rawRemarks is List) {
+          for (var i = rawRemarks.length - 1; i >= 0; i--) {
+            final entry = rawRemarks[i];
+            if (entry is Map &&
+                (entry['authorRole'] ?? '').toString().trim().toLowerCase() ==
+                    'manager') {
+              final text = (entry['text'] ?? entry['remark'] ?? '')
+                  .toString()
+                  .trim();
+              if (text.isNotEmpty) return text;
+            }
+          }
+        }
+        return '';
+      }(),
       approvedByName: CanonicalSchema.firstNonEmpty([
         data['approved_by_name'],
         data['reviewed_by_name'],
@@ -1075,7 +1093,9 @@ class ManagerAuditService {
       'audit_data.$taskKey.admin_status': adminStatus.trim().toLowerCase(),
     };
     if (adminRemarks != null) {
-      updates['audit_data.$taskKey.admin_remarks'] = adminRemarks.trim();
+      final trimmed = adminRemarks.trim();
+      updates['audit_data.$taskKey.admin_remarks'] = trimmed;
+      updates['audit_data.$taskKey.manager_comment'] = trimmed;
     }
     await FirebaseFirestore.instance
         .collection('audit_submissions')
@@ -1162,11 +1182,14 @@ class ManagerAuditService {
             normStatus;
         firestoreUpdates[FieldPath(['audit_data', entry.key, 'admin_remarks'])] =
             entry.value.remarks;
+        firestoreUpdates[FieldPath(['audit_data', entry.key, 'manager_comment'])] =
+            entry.value.remarks;
         if (auditDataCopy[entry.key] is Map) {
           final taskCopy =
               Map<String, dynamic>.from(auditDataCopy[entry.key] as Map);
           taskCopy['admin_status'] = normStatus;
           taskCopy['admin_remarks'] = entry.value.remarks;
+          taskCopy['manager_comment'] = entry.value.remarks;
           auditDataCopy[entry.key] = taskCopy;
         }
       }
@@ -1193,6 +1216,18 @@ class ManagerAuditService {
       'reviewed_by_name': reviewer.name,
       'reviewed_at': FieldValue.serverTimestamp(),
       'manager_comment': trimmedComment,
+      if (trimmedComment.isNotEmpty) ...<String, dynamic>{
+        'master_remarks': FieldValue.arrayUnion(<Map<String, dynamic>>[
+          <String, dynamic>{
+            'text': trimmedComment,
+            'authorName': reviewer.name,
+            'authorRole': 'manager',
+            'timestamp': DateTime.now().toIso8601String(),
+            'stage': 'approved',
+          },
+        ]),
+        'auditor_remark_seen': false,
+      },
       'overall_score': summary.overallScore,
       'workman_score': summary.workmanScore,
       'overall_compliance': summary.overallCompliance,
@@ -1501,6 +1536,18 @@ class ManagerAuditService {
       'manager_status': 'correction',
       'manager_review_status': 'correction',
       'manager_comment': trimmedComment,
+      if (trimmedComment.isNotEmpty) ...<String, dynamic>{
+        'master_remarks': FieldValue.arrayUnion(<Map<String, dynamic>>[
+          <String, dynamic>{
+            'text': trimmedComment,
+            'authorName': reviewer.name,
+            'authorRole': 'manager',
+            'timestamp': DateTime.now().toIso8601String(),
+            'stage': 'correction',
+          },
+        ]),
+        'auditor_remark_seen': false,
+      },
       'reviewed_by': reviewer.actorId,
       'reviewed_by_name': reviewer.name,
       'reviewed_at': FieldValue.serverTimestamp(),
@@ -1542,6 +1589,8 @@ class ManagerAuditService {
         updates[FieldPath(['audit_data', entry.key, 'admin_status'])] =
             entry.value.status.trim().toLowerCase();
         updates[FieldPath(['audit_data', entry.key, 'admin_remarks'])] =
+            entry.value.remarks;
+        updates[FieldPath(['audit_data', entry.key, 'manager_comment'])] =
             entry.value.remarks;
       }
     }

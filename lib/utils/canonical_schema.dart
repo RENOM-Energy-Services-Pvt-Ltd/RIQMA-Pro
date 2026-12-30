@@ -920,6 +920,7 @@ class CanonicalSchema {
   static String readManagerRemark(Map<dynamic, dynamic> map) => firstNonEmpty([
         map[managerRemark],
         map['manager_comment'],
+        map['admin_remarks'],
       ]);
 
   static String readRejectionRemark(Map<dynamic, dynamic> map) =>
