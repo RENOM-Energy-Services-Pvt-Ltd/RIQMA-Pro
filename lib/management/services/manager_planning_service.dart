@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/auth/user_session_provider.dart';
 import '../../services/activity_log_service.dart';
@@ -259,8 +260,14 @@ class ManagerPlanningService {
           snapshot.docChanges.isEmpty) {
         parsedById.clear();
         for (final doc in snapshot.docs) {
-          final item = parseIfMatching(doc.id, doc.data());
-          if (item != null) parsedById[doc.id] = item;
+          try {
+            final item = parseIfMatching(doc.id, doc.data());
+            if (item != null) parsedById[doc.id] = item;
+          } catch (e) {
+            debugPrint(
+              'ManagerPlanningService: skipping malformed plan ${doc.id}: $e',
+            );
+          }
         }
         initialized = true;
         lastLookupGen = currentLookupGen;
@@ -274,11 +281,17 @@ class ManagerPlanningService {
             if (data == null) {
               parsedById.remove(docId);
             } else {
-              final item = parseIfMatching(docId, data);
-              if (item != null) {
-                parsedById[docId] = item;
-              } else {
-                parsedById.remove(docId);
+              try {
+                final item = parseIfMatching(docId, data);
+                if (item != null) {
+                  parsedById[docId] = item;
+                } else {
+                  parsedById.remove(docId);
+                }
+              } catch (e) {
+                debugPrint(
+                  'ManagerPlanningService: skipping malformed plan change $docId: $e',
+                );
               }
             }
           }

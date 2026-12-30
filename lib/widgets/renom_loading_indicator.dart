@@ -190,10 +190,17 @@ class _RenomTurbineLoaderPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (!size.width.isFinite ||
+        !size.height.isFinite ||
+        size.width <= 0 ||
+        size.height <= 0) {
+      return;
+    }
     final center = Offset(size.width / 2, size.height / 2);
     final minDim = math.min(size.width, size.height);
     final strokeWidth = (minDim * 0.085).clamp(1.8, 5.0);
     final radius = (minDim - strokeWidth) / 2;
+    if (!radius.isFinite || radius <= 0) return;
     final rect = Rect.fromCircle(center: center, radius: radius);
 
     // 1. Subtle circular track ring

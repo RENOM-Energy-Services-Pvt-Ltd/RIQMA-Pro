@@ -248,18 +248,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
             .timeout(const Duration(seconds: 6));
 
         if (userDoc.exists) {
-          final data = userDoc.data() as Map<String, dynamic>;
+          final data = userDoc.data() ?? <String, dynamic>{};
           setState(() {
             // Check for manager role to allow full access
-            _userRole = data['role'] as String?;
+            _userRole = data['role']?.toString();
             if (_userRole == 'manager') {
               _assignedState = null; // Manager sees data from all states
             } else {
-              _assignedState = data['assigned_state'] as String?;
+              _assignedState = data['assigned_state']?.toString();
             }
 
-            if (data.containsKey('name')) {
-              _userName = data['name'] as String?;
+            if (data.containsKey('name') && data['name'] != null) {
+              _userName = data['name']?.toString();
             }
           });
 
@@ -518,6 +518,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: _visitedTabIndices.contains(0)
               ? HomeTab(
                   assignedState: _assignedState,
+                  omsProfile: _omsProfile,
+                  pendingNcCountOverride: _pendingNcCount,
                   onOpenNcReview: () {
                     final profile = _omsProfile;
                     if (profile != null) {

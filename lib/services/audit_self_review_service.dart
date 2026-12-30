@@ -988,20 +988,26 @@ class AuditSelfReviewService {
     return sourceStream.map((snap) {
       final records = <AuditorSubmissionRecord>[];
       for (final doc in snap.docs) {
-        final data = doc.data();
-        if (hasTerritorialScope) {
-          final docAuditorId = CanonicalSchema.readAuditorId(data);
-          final isOwn = cleanId.isNotEmpty && docAuditorId == cleanId;
-          final inScope = _matchesAuditorTerritorialScope(
-            data,
-            assignedState: assignedState,
-            assignedStateId: assignedStateId,
-            assignedSites: assignedSites,
-            assignedSiteIds: assignedSiteIds,
+        try {
+          final data = doc.data();
+          if (hasTerritorialScope) {
+            final docAuditorId = CanonicalSchema.readAuditorId(data);
+            final isOwn = cleanId.isNotEmpty && docAuditorId == cleanId;
+            final inScope = _matchesAuditorTerritorialScope(
+              data,
+              assignedState: assignedState,
+              assignedStateId: assignedStateId,
+              assignedSites: assignedSites,
+              assignedSiteIds: assignedSiteIds,
+            );
+            if (!isOwn && !inScope) continue;
+          }
+          records.add(AuditorSubmissionRecord.fromMap(doc.id, data));
+        } catch (e) {
+          debugPrint(
+            'AuditSelfReviewService: skipping malformed submission ${doc.id}: $e',
           );
-          if (!isOwn && !inScope) continue;
         }
-        records.add(AuditorSubmissionRecord.fromMap(doc.id, data));
       }
       records.sort((a, b) {
         if (a.effectiveDate == null && b.effectiveDate == null) return 0;
@@ -1093,22 +1099,28 @@ class AuditSelfReviewService {
     return sourceStream.map((snap) {
       var count = 0;
       for (final doc in snap.docs) {
-        final data = doc.data();
-        final status = (data['status'] ?? '').toString().trim().toLowerCase();
-        if (status != 'pending_self_review' && status != 'correction') continue;
-        if (hasTerritorialScope) {
-          final docAuditorId = CanonicalSchema.readAuditorId(data);
-          final isOwn = cleanId.isNotEmpty && docAuditorId == cleanId;
-          final inScope = _matchesAuditorTerritorialScope(
-            data,
-            assignedState: assignedState,
-            assignedStateId: assignedStateId,
-            assignedSites: assignedSites,
-            assignedSiteIds: assignedSiteIds,
+        try {
+          final data = doc.data();
+          final status = (data['status'] ?? '').toString().trim().toLowerCase();
+          if (status != 'pending_self_review' && status != 'correction') continue;
+          if (hasTerritorialScope) {
+            final docAuditorId = CanonicalSchema.readAuditorId(data);
+            final isOwn = cleanId.isNotEmpty && docAuditorId == cleanId;
+            final inScope = _matchesAuditorTerritorialScope(
+              data,
+              assignedState: assignedState,
+              assignedStateId: assignedStateId,
+              assignedSites: assignedSites,
+              assignedSiteIds: assignedSiteIds,
+            );
+            if (!isOwn && !inScope) continue;
+          }
+          count++;
+        } catch (e) {
+          debugPrint(
+            'AuditSelfReviewService: skipping malformed badge doc ${doc.id}: $e',
           );
-          if (!isOwn && !inScope) continue;
         }
-        count++;
       }
       return count;
     }).distinct();

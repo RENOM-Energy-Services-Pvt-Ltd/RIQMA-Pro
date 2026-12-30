@@ -186,25 +186,39 @@ class CanonicalSchema {
   }) async {
     try {
       final db = firestore ?? FirebaseFirestore.instance;
-      final colFutures = Future.wait<QuerySnapshot<Map<String, dynamic>>?>([
+      // Stagger master reads into 3 small sequential batches so startup does
+      // not stampede the Android platform channel with 12 simultaneous queries.
+      final batch1 = await Future.wait<QuerySnapshot<Map<String, dynamic>>?>([
         _safeGetCollection(db, 'states'),
         _safeGetCollection(db, 'zones'),
         _safeGetCollection(db, 'sites'),
         _safeGetCollection(db, 'customers'),
+      ]);
+      final batch2Cols =
+          await Future.wait<QuerySnapshot<Map<String, dynamic>>?>([
         _safeGetCollection(db, 'turbinemodel'),
-        _safeGetCollection(db, 'turbinename'),
         _safeGetCollection(db, 'main_categories'),
         _safeGetCollection(db, 'sub_categories'),
         _safeGetCollection(db, 'references'),
       ]);
-      final docFutures = Future.wait<DocumentSnapshot<Map<String, dynamic>>?>([
+      final docs = await Future.wait<DocumentSnapshot<Map<String, dynamic>>?>([
         _safeGetDoc(db, 'audit_configs', 'nc_categories'),
         _safeGetDoc(db, 'audit_configs', 'root_causes'),
         _safeGetDoc(db, 'audit_configs', 'material_statuses'),
       ]);
+      final turbineSnap = await _safeGetCollection(db, 'turbinename');
 
-      final cols = await colFutures;
-      final docs = await docFutures;
+      final cols = <QuerySnapshot<Map<String, dynamic>>?>[
+        batch1[0], // states
+        batch1[1], // zones
+        batch1[2], // sites
+        batch1[3], // customers
+        batch2Cols[0], // turbinemodel
+        turbineSnap, // turbinename
+        batch2Cols[1], // main_categories
+        batch2Cols[2], // sub_categories
+        batch2Cols[3], // references
+      ];
 
       void populateCol(
         QuerySnapshot<Map<String, dynamic>>? snap,
@@ -453,9 +467,63 @@ class CanonicalSchema {
     _rootCauseIdToName.clear();
     _materialStatusIdToName.clear();
     _turbineIdToName.clear();
+    _siteIdToStateId.clear();
+    _siteIdToStateName.clear();
+    _siteNameLowerToStateId.clear();
+    _siteNameLowerToStateName.clear();
     _turbinesPreloaded = false;
     _masterCacheLoadedAt = null;
     _masterPreloadInFlight = null;
+  }
+
+  /// Returns master site IDs belonging to the given state ID or normalized state name.
+  static List<String> siteIdsForState({String? stateId, String? stateName}) {
+    final cleanStateId = (stateId ?? '').trim();
+    final rawStateName = (stateName ?? '').trim();
+    final normTarget = (rawStateName.isNotEmpty &&
+            rawStateName.toLowerCase() != 'all')
+        ? normalizeStateName(rawStateName).toLowerCase()
+        : (cleanStateId.isNotEmpty && _stateIdToName.containsKey(cleanStateId)
+            ? normalizeStateName(_stateIdToName[cleanStateId]!).toLowerCase()
+            : '');
+
+    if (cleanStateId.isEmpty && normTarget.isEmpty) return const <String>[];
+
+    final out = <String>[];
+    final seen = <String>{};
+    void addSiteId(String id) {
+      if (id.isNotEmpty && seen.add(id)) out.add(id);
+    }
+
+    if (cleanStateId.isNotEmpty) {
+      for (final entry in _siteIdToStateId.entries) {
+        if (entry.value == cleanStateId) {
+          addSiteId(entry.key);
+        }
+      }
+    }
+    if (normTarget.isNotEmpty) {
+      for (final entry in _siteIdToStateName.entries) {
+        if (normalizeStateName(entry.value).toLowerCase() == normTarget) {
+          addSiteId(entry.key);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Returns case-preserved master site names belonging to the given state ID or name.
+  static List<String> siteNamesForState({String? stateId, String? stateName}) {
+    final ids = siteIdsForState(stateId: stateId, stateName: stateName);
+    final out = <String>[];
+    final seenLower = <String>{};
+    for (final id in ids) {
+      final name = _siteIdToName[id]?.trim() ?? '';
+      if (name.isNotEmpty && seenLower.add(name.toLowerCase())) {
+        out.add(name);
+      }
+    }
+    return out;
   }
 
   /// Loads `turbinename` master collection once so any document storing a

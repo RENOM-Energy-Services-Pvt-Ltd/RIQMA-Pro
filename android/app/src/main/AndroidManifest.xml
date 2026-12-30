@@ -15,7 +15,12 @@
         android:label="RIQMA"
         android:name="${applicationName}"
         android:icon="@mipmap/launcher_icon"
+        android:largeHeap="true"
         android:requestLegacyExternalStorage="true">
+        <!-- Use Skia OpenGL renderer to avoid Impeller Vulkan crashes on Android devices -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

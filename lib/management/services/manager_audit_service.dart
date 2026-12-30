@@ -1010,13 +1010,19 @@ class ManagerAuditService {
           snapshot.docChanges.isEmpty) {
         parsedById.clear();
         for (final doc in snapshot.docs) {
-          final item = AuditSubmissionItem.fromMap(
-            doc.id,
-            doc.data(),
-            siteToStateFallback: _siteToStateFallback,
-          );
-          if (matchesScope(item)) {
-            parsedById[doc.id] = item;
+          try {
+            final item = AuditSubmissionItem.fromMap(
+              doc.id,
+              doc.data(),
+              siteToStateFallback: _siteToStateFallback,
+            );
+            if (matchesScope(item)) {
+              parsedById[doc.id] = item;
+            }
+          } catch (e) {
+            debugPrint(
+              'ManagerAuditService: skipping malformed audit ${doc.id}: $e',
+            );
           }
         }
         initialized = true;
@@ -1031,15 +1037,21 @@ class ManagerAuditService {
             if (data == null) {
               parsedById.remove(docId);
             } else {
-              final item = AuditSubmissionItem.fromMap(
-                docId,
-                data,
-                siteToStateFallback: _siteToStateFallback,
-              );
-              if (matchesScope(item)) {
-                parsedById[docId] = item;
-              } else {
-                parsedById.remove(docId);
+              try {
+                final item = AuditSubmissionItem.fromMap(
+                  docId,
+                  data,
+                  siteToStateFallback: _siteToStateFallback,
+                );
+                if (matchesScope(item)) {
+                  parsedById[docId] = item;
+                } else {
+                  parsedById.remove(docId);
+                }
+              } catch (e) {
+                debugPrint(
+                  'ManagerAuditService: skipping malformed audit change $docId: $e',
+                );
               }
             }
           }

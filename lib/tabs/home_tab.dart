@@ -89,11 +89,15 @@ class _HomeDashboardVm {
 /// Modern, lightweight, virtualized Field Auditor & Overview dashboard.
 class HomeTab extends StatefulWidget {
   final String? assignedState;
+  final OmsUserProfile? omsProfile;
+  final int? pendingNcCountOverride;
   final VoidCallback? onOpenNcReview;
 
   const HomeTab({
     super.key,
     this.assignedState,
+    this.omsProfile,
+    this.pendingNcCountOverride,
     this.onOpenNcReview,
   });
 
@@ -122,19 +126,11 @@ class HomeTab extends StatefulWidget {
 
   /// Extracts the date from an audit submission document.
   static DateTime? getAuditDate(Map<String, dynamic> data) {
-    if (data['timestamp'] is Timestamp) {
-      return (data['timestamp'] as Timestamp).toDate();
-    }
-    if (data['actual_date_maintenance'] is Timestamp) {
-      return (data['actual_date_maintenance'] as Timestamp).toDate();
-    }
-    if (data['completed_at'] is Timestamp) {
-      return (data['completed_at'] as Timestamp).toDate();
-    }
-    if (data['created_at'] is Timestamp) {
-      return (data['created_at'] as Timestamp).toDate();
-    }
-    return null;
+    return CanonicalSchema.parseDate(data['timestamp']) ??
+        CanonicalSchema.parseDate(data['actual_date_maintenance']) ??
+        CanonicalSchema.parseDate(data['actual_date_of_maintenance']) ??
+        CanonicalSchema.parseDate(data['completed_at']) ??
+        CanonicalSchema.parseDate(data['created_at']);
   }
 
   /// Checks if audit data belongs to the current FY.
@@ -208,6 +204,11 @@ class _HomeTabState extends State<HomeTab> {
     if (oldWidget.assignedState != widget.assignedState) {
       _recomputeNow();
     }
+    if (oldWidget.omsProfile != widget.omsProfile && widget.omsProfile != null) {
+      _omsProfile = widget.omsProfile;
+      unawaited(_pendingNcSub?.cancel());
+      _pendingNcSub = null;
+    }
   }
 
   void _bindStreams() {
@@ -245,11 +246,22 @@ class _HomeTabState extends State<HomeTab> {
       _scheduleRecompute();
     }
 
+    // Reuse profile & pending count supplied by DashboardScreen to avoid
+    // duplicate `users` queries and redundant NC count listeners at startup.
+    if (widget.omsProfile != null) {
+      _omsProfile = widget.omsProfile;
+      return;
+    }
+
     try {
       final profile = await OmsUserProfile.resolveCurrentUser();
       if (!mounted) return;
+      if (widget.omsProfile != null) {
+        _omsProfile = widget.omsProfile;
+        return;
+      }
       _omsProfile = profile;
-      if (!profile.isOmsUser) {
+      if (!profile.isOmsUser && widget.pendingNcCountOverride == null) {
         await _pendingNcSub?.cancel();
         _pendingNcSub = OmsNcRepository.instance
             .watchPendingActionCount(profile)
@@ -293,35 +305,41 @@ class _HomeTabState extends State<HomeTab> {
     var totalPlanned = 0;
 
     for (final doc in planningSnap.docs) {
-      final data = doc.data();
-      if (hasStateFilter) {
-        final rawState =
-            (data['state'] ?? data['state_name'] ?? '').toString().trim();
-        final resolvedState = CanonicalSchema.readStateName(data).trim();
-        final effectiveState =
-            resolvedState.isNotEmpty ? resolvedState : rawState;
-        if (effectiveState.toLowerCase() != targetState) continue;
-      }
+      try {
+        final data = doc.data();
+        if (hasStateFilter) {
+          final rawState =
+              (data['state'] ?? data['state_name'] ?? '').toString().trim();
+          final resolvedState = CanonicalSchema.readStateName(data).trim();
+          final effectiveState =
+              resolvedState.isNotEmpty ? resolvedState : rawState;
+          if (effectiveState.toLowerCase() != targetState) continue;
+        }
 
-      final status =
-          (data['status'] as String?)?.toLowerCase() ?? 'pending_approval';
-      if (status == 'approved' || status == 'planned' || status == 'completed') {
-        final rawCount = data['number_of_turbines'];
-        final count = rawCount is num ? rawCount.toInt() : 1;
-        totalPlanned += count;
+        final status =
+            data['status']?.toString().trim().toLowerCase() ?? 'pending_approval';
+        if (status == 'approved' || status == 'planned' || status == 'completed') {
+          final rawCount = data['number_of_turbines'];
+          final count = rawCount is num
+              ? rawCount.toInt()
+              : (int.tryParse(rawCount?.toString() ?? '') ?? 1);
+          totalPlanned += count;
 
-        final siteName = CanonicalSchema.firstNonEmpty([
-          CanonicalSchema.readSiteName(data),
-          data['site_name'],
-          'Unknown Site',
-        ], ignorePlaceholder: false);
-        siteTotals[siteName] = (siteTotals[siteName] ?? 0) + count;
-      }
+          final siteName = CanonicalSchema.firstNonEmpty([
+            CanonicalSchema.readSiteName(data),
+            data['site_name'],
+            'Unknown Site',
+          ], ignorePlaceholder: false);
+          siteTotals[siteName] = (siteTotals[siteName] ?? 0) + count;
+        }
 
-      final linkedAuditId = data['linked_audit_id']?.toString().trim();
-      if (linkedAuditId != null && linkedAuditId.isNotEmpty) {
-        plannedAuditIds.add(linkedAuditId);
-        completedPlansByAuditId[linkedAuditId] = data;
+        final linkedAuditId = data['linked_audit_id']?.toString().trim();
+        if (linkedAuditId != null && linkedAuditId.isNotEmpty) {
+          plannedAuditIds.add(linkedAuditId);
+          completedPlansByAuditId[linkedAuditId] = data;
+        }
+      } catch (e) {
+        debugPrint('HomeTab: skipping malformed planning doc ${doc.id}: $e');
       }
     }
 
@@ -332,67 +350,80 @@ class _HomeTabState extends State<HomeTab> {
     var totalNcCount = 0;
 
     for (final doc in auditSnap.docs) {
-      final data = doc.data();
-      if (hasStateFilter) {
-        final docState =
-            (data['state'] ?? data['state_name'] ?? '').toString().trim().toLowerCase();
-        if (docState.isNotEmpty && docState != targetState) {
-          continue;
+      try {
+        final data = doc.data();
+        if (hasStateFilter) {
+          final docState = (data['state'] ?? data['state_name'] ?? '')
+              .toString()
+              .trim()
+              .toLowerCase();
+          if (docState.isNotEmpty && docState != targetState) {
+            continue;
+          }
         }
-      }
 
-      final linkedPlan = completedPlansByAuditId[doc.id];
-      final isApproved = _isApprovedAfterManagerReview(data, linkedPlan);
-      if (!isApproved) continue;
+        final linkedPlan = completedPlansByAuditId[doc.id];
+        final isApproved = _isApprovedAfterManagerReview(data, linkedPlan);
+        if (!isApproved) continue;
 
-      final isPlanned = _isPlannedAudit(doc.id, data, plannedAuditIds);
-      if (isPlanned) {
-        actualApproved++;
-        final siteName = CanonicalSchema.firstNonEmpty([
-          data['site'],
-          data['site_name'],
-          CanonicalSchema.readSiteName(data),
-          'Unknown Site',
-        ], ignorePlaceholder: false);
-        if (siteTotals.containsKey(siteName)) {
-          siteCompleted[siteName] = (siteCompleted[siteName] ?? 0) + 1;
+        final isPlanned = _isPlannedAudit(doc.id, data, plannedAuditIds);
+        if (isPlanned) {
+          actualApproved++;
+          final siteName = CanonicalSchema.firstNonEmpty([
+            data['site'],
+            data['site_name'],
+            CanonicalSchema.readSiteName(data),
+            'Unknown Site',
+          ], ignorePlaceholder: false);
+          if (siteTotals.containsKey(siteName)) {
+            siteCompleted[siteName] = (siteCompleted[siteName] ?? 0) + 1;
+          }
         }
-      }
 
-      if (HomeTab.isAuditInCurrentFY(data)) {
-        final site = CanonicalSchema.firstNonEmpty([
-          data['site'],
-          data['site_name'],
-          CanonicalSchema.readSiteName(data),
-          'Unknown Site',
-        ], ignorePlaceholder: false);
-        final rawTurbine =
-            (data['turbine'] as String?) ?? (data['turbine_id'] as String?) ?? 'Unknown Turbine';
-        final resolvedTurbine = CanonicalSchema.readTurbineName(data);
-        final turbineDisplay = resolvedTurbine.isNotEmpty &&
-                !RegExp(r'^[A-Za-z0-9]{20}$').hasMatch(resolvedTurbine)
-            ? resolvedTurbine
-            : rawTurbine;
-        final auditDate = HomeTab.getAuditDate(data);
-        final dateStr =
-            auditDate != null ? _dateFormat.format(auditDate) : 'No date';
-        final ncCount = _countNcPoints(data);
-        totalNcCount += ncCount;
+        if (HomeTab.isAuditInCurrentFY(data)) {
+          final site = CanonicalSchema.firstNonEmpty([
+            data['site'],
+            data['site_name'],
+            CanonicalSchema.readSiteName(data),
+            'Unknown Site',
+          ], ignorePlaceholder: false);
+          final rawTurbine = CanonicalSchema.firstNonEmpty([
+            data['turbine'],
+            data['turbine_id'],
+            'Unknown Turbine',
+          ], ignorePlaceholder: false);
+          final resolvedTurbine = CanonicalSchema.readTurbineName(data);
+          final turbineDisplay = resolvedTurbine.isNotEmpty &&
+                  !RegExp(r'^[A-Za-z0-9]{20}$').hasMatch(resolvedTurbine)
+              ? resolvedTurbine
+              : rawTurbine;
+          final auditDate = HomeTab.getAuditDate(data);
+          final dateStr =
+              auditDate != null ? _dateFormat.format(auditDate) : 'No date';
+          final rawTs = data['timestamp'];
+          final safeTimestamp = rawTs is Timestamp
+              ? rawTs
+              : (auditDate != null ? Timestamp.fromDate(auditDate) : null);
+          final ncCount = _countNcPoints(data);
+          totalNcCount += ncCount;
 
-        recentApprovedAudits.add(
-          _AuditCardVm(
-            doc: doc,
-            rawData: data,
-            site: site,
-            turbineDisplayName: turbineDisplay,
-            dateStr: dateStr,
-            auditDate: auditDate,
-            timestamp: data['timestamp'] as Timestamp?,
-            ncCount: ncCount,
-            searchHaystack:
-                '$site $turbineDisplay $rawTurbine $dateStr'.toLowerCase(),
-          ),
-        );
+          recentApprovedAudits.add(
+            _AuditCardVm(
+              doc: doc,
+              rawData: data,
+              site: site,
+              turbineDisplayName: turbineDisplay,
+              dateStr: dateStr,
+              auditDate: auditDate,
+              timestamp: safeTimestamp,
+              ncCount: ncCount,
+              searchHaystack:
+                  '$site $turbineDisplay $rawTurbine $dateStr'.toLowerCase(),
+            ),
+          );
+        }
+      } catch (e) {
+        debugPrint('HomeTab: skipping malformed audit doc ${doc.id}: $e');
       }
     }
 
@@ -641,8 +672,13 @@ class _HomeTabState extends State<HomeTab> {
                   const SizedBox(height: 16),
 
                   // Contextual Pending NC Banner (shown only when actionable NCs exist)
-                  if (_pendingNcCount > 0 && _omsProfile != null) ...[
-                    _buildPendingNcBanner(context, _omsProfile!, _pendingNcCount),
+                  if ((widget.pendingNcCountOverride ?? _pendingNcCount) > 0 &&
+                      (widget.omsProfile ?? _omsProfile) != null) ...[
+                    _buildPendingNcBanner(
+                      context,
+                      widget.omsProfile ?? _omsProfile!,
+                      widget.pendingNcCountOverride ?? _pendingNcCount,
+                    ),
                     const SizedBox(height: 14),
                   ],
 
@@ -1342,9 +1378,16 @@ class _CompletionRingPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (!size.width.isFinite ||
+        !size.height.isFinite ||
+        size.width <= 0 ||
+        size.height <= 0) {
+      return;
+    }
     final center = Offset(size.width / 2, size.height / 2);
     const strokeWidth = 9.0;
     final radius = (size.shortestSide - strokeWidth) / 2;
+    if (!radius.isFinite || radius <= 0) return;
     final rect = Rect.fromCircle(center: center, radius: radius);
 
     canvas.drawCircle(
@@ -1356,11 +1399,12 @@ class _CompletionRingPainter extends CustomPainter {
         ..strokeWidth = strokeWidth,
     );
 
-    if (progress > 0) {
+    final safeProgress = progress.isFinite ? progress.clamp(0.0, 1.0) : 0.0;
+    if (safeProgress > 0) {
       canvas.drawArc(
         rect,
         -math.pi / 2,
-        2 * math.pi * progress.clamp(0.0, 1.0),
+        2 * math.pi * safeProgress,
         false,
         Paint()
           ..color = progressColor

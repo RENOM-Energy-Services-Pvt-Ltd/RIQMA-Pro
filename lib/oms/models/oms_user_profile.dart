@@ -79,6 +79,56 @@ class OmsUserProfile {
 
   String get primarySite => assignedSites.isNotEmpty ? assignedSites.first : '';
 
+  /// Returns a copy enriched with master state/site labels resolved from
+  /// [CanonicalSchema] caches after master lookup preload.
+  OmsUserProfile resolveMasterLabels() {
+    var effectiveState = assignedState.trim();
+    if (effectiveState.toLowerCase() == 'all') effectiveState = '';
+    if (assignedStateId.trim().isNotEmpty) {
+      final resolved = CanonicalSchema.readStateName({
+        CanonicalSchema.stateId: assignedStateId.trim(),
+        if (effectiveState.isNotEmpty)
+          CanonicalSchema.stateName: effectiveState,
+      }).trim();
+      if (resolved.isNotEmpty && resolved.toLowerCase() != 'all') {
+        effectiveState = resolved;
+      }
+    }
+
+    final mergedSites = <String>[];
+    void addSite(String value) {
+      final clean = value.trim();
+      if (clean.isEmpty || clean.toLowerCase() == 'all') return;
+      if (!mergedSites.any((s) => s.toLowerCase() == clean.toLowerCase())) {
+        mergedSites.add(clean);
+      }
+    }
+
+    for (final siteId in assignedSiteIds) {
+      final resolved = CanonicalSchema.readSiteName({
+        CanonicalSchema.siteId: siteId,
+      }).trim();
+      addSite(resolved);
+    }
+    for (final site in assignedSites) {
+      addSite(site);
+    }
+
+    return OmsUserProfile(
+      uid: uid,
+      name: name,
+      email: email,
+      employeeId: employeeId,
+      role: role,
+      roleDisplay: roleDisplay,
+      teamType: teamType,
+      assignedState: effectiveState,
+      assignedStateId: assignedStateId,
+      assignedSites: mergedSites,
+      assignedSiteIds: assignedSiteIds,
+    );
+  }
+
   String get scopeSummary {
     if (assignedSites.isNotEmpty) {
       return assignedSites.join(', ');

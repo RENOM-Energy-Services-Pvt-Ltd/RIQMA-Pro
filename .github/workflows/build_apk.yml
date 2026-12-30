@@ -60,10 +60,11 @@ jobs:
           name: RIQMA Pro ${{ steps.get_version.outputs.tag }}
           body: |
             RIQMA Pro ${{ steps.get_version.outputs.tag }} Update
-            - Fixed Android release APK crashes by disabling aggressive R8 stripping, adding Firebase/GMS/Kotlin/Notifications ProGuard keep rules, aligning Firebase BOM to 34.19.0, and removing stale AndroidX version downgrades
-            - Fixed NC feed ConcurrentModificationError by serializing combined audit + historical NC stream emissions and snapshotting immutable doc lists
-            - Reduced Android startup RAM/OOM pressure by sharing a single cached ncs Firestore listener, deduplicating Auditor Review audit_submissions streams, and capping offline/image caches at 40 MB
-            - Added global FlutterError and PlatformDispatcher error boundaries plus guarded startup initialization in main.dart
+            - Fixed Android server data-load OOM crash by removing the unfiltered 17k+ `ncs` collection stream and switching `OmsNcRepository` to server-scoped queries (site/state/stage) plus a tiny hot workflow listener
+            - Lightweight badge count listener for Auditor/Manager (`watchPendingActionCount`) avoids loading the full NC feed on startup; deduplicated `HomeTab` profile/badge subscriptions
+            - Added `android:largeHeap="true"` and switched Android rendering to Skia OpenGL (`EnableImpeller=false`) to eliminate JVM OOM and Impeller Vulkan transition crashes
+            - Increased Firestore offline cache ceiling to 100 MB, added global `ErrorWidget.builder`, staggered `CanonicalSchema` master lookup batches, and deferred `SyncService` warm-up by 6 seconds
+            - Fixed unsafe `Timestamp`/`String`/`DocumentReference` casts across `HomeTab`, `AuditTab`, `PlanningTab`, `DashboardScreen`, and `SyncService`, isolated malformed documents in all snapshot parsers, and guarded `CustomPainter` geometry against non-finite values
           files: build/app/outputs/flutter-apk/app-release.apk
           draft: false
           prerelease: false

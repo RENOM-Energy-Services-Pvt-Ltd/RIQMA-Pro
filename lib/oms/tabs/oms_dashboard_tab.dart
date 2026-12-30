@@ -1168,10 +1168,17 @@ class _SeverityDonutChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (!size.width.isFinite ||
+        !size.height.isFinite ||
+        size.width <= 0 ||
+        size.height <= 0) {
+      return;
+    }
     final total = cfCount + mcfCount + aobsCount;
     final center = Offset(size.width / 2, size.height / 2);
     const strokeWidth = 14.0;
     final radius = (size.shortestSide - strokeWidth) / 2;
+    if (!radius.isFinite || radius <= 0) return;
     final rect = Rect.fromCircle(center: center, radius: radius);
 
     final basePaint = Paint()

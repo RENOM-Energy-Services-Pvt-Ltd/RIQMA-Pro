@@ -43,6 +43,22 @@ Future<void> main() async {
     debugPrint('Unhandled async error: $error\n$stack');
     return true;
   };
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    debugPrint('ErrorWidget caught: ${details.exceptionAsString()}');
+    return const Material(
+      color: Colors.transparent,
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: Text(
+            'Unable to display this section right now.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12.5, color: Colors.grey),
+          ),
+        ),
+      ),
+    );
+  };
 
   // Keep decoded image cache bounded to prevent OOM spikes on mid-range devices.
   PaintingBinding.instance.imageCache.maximumSize = 100;
@@ -83,12 +99,12 @@ Future<void> main() async {
     }
   }
 
-  // 4. Enable Offline Persistence with bounded cache capacity (mobile only)
+  // 4. Enable Offline Persistence with standard bounded cache capacity (mobile only)
   if (!kIsWeb) {
     try {
       FirebaseFirestore.instance.settings = const Settings(
         persistenceEnabled: true,
-        cacheSizeBytes: 40 * 1024 * 1024, // 40 MB safe offline cache
+        cacheSizeBytes: 100 * 1024 * 1024, // 100 MB standard cache ceiling to avoid LRU GC thrashing
       );
     } catch (e) {
       debugPrint('Firestore settings error: $e');

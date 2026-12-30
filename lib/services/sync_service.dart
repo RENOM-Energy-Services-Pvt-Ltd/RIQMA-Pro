@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import '../utils/canonical_schema.dart';
 import 'renom_master_data_service.dart';
 
 /// Service responsible for proactive deep offline syncing of audit data.
@@ -51,8 +52,8 @@ class SyncService extends ChangeNotifier {
         .listen((snapshot) {
       _pendingPlanDocs = snapshot.docs;
       _scheduleDeepSync(delay: _masterDataSyncedAt == null
-          ? const Duration(milliseconds: 1500)
-          : const Duration(milliseconds: 300));
+          ? const Duration(milliseconds: 6000)
+          : const Duration(milliseconds: 500));
     });
   }
 
@@ -74,21 +75,27 @@ class SyncService extends ChangeNotifier {
       _statusMessage = 'Syncing master data...';
       notifyListeners();
 
-      // 1. Sync master data at most once per 10-minute TTL
+      // 1. Sync master data sequentially at most once per 10-minute TTL
+      // so background warm-up never spikes startup memory or platform channels.
       final now = DateTime.now();
       final shouldRefreshMaster = _masterDataSyncedAt == null ||
           now.difference(_masterDataSyncedAt!) >= _masterDataTtl;
       if (shouldRefreshMaster) {
-        await Future.wait([
-          RenomMasterDataService.instance.getStates(forceRefresh: false),
-          RenomMasterDataService.instance.getSites(forceRefresh: false),
-          RenomMasterDataService.instance.getTurbinesAndModels(forceRefresh: false),
-          FirebaseFirestore.instance.collection('states').get(),
-          FirebaseFirestore.instance.collection('sites').get(),
-          FirebaseFirestore.instance.collection('turbinemodel').get(),
-          FirebaseFirestore.instance.collection('turbinename').get(),
-          FirebaseFirestore.instance.collection('audit_configs').get(),
-        ]);
+        await CanonicalSchema.preloadMasterLookups();
+        await Future<void>.delayed(Duration.zero);
+        await RenomMasterDataService.instance.getStates(forceRefresh: false);
+        await Future<void>.delayed(Duration.zero);
+        await RenomMasterDataService.instance.getSites(forceRefresh: false);
+        await Future<void>.delayed(Duration.zero);
+        await RenomMasterDataService.instance
+            .getTurbinesAndModels(forceRefresh: false);
+        await Future<void>.delayed(Duration.zero);
+        try {
+          await FirebaseFirestore.instance
+              .collection('audit_configs')
+              .get()
+              .timeout(const Duration(seconds: 6));
+        } catch (_) {}
         _masterDataSyncedAt = now;
       }
 
@@ -99,9 +106,10 @@ class SyncService extends ChangeNotifier {
       // 2. Identify only newly added unique turbine models from plans
       final modelIds = <String>{};
       for (final doc in planDocs) {
-        final data = doc.data() as Map<String, dynamic>;
-        final modelRef = (data['turbinemodel_ref'] ?? data['turbine_model_ref'])
-            as DocumentReference?;
+        final rawData = doc.data();
+        if (rawData is! Map) continue;
+        final rawRef = rawData['turbinemodel_ref'] ?? rawData['turbine_model_ref'];
+        final modelRef = rawRef is DocumentReference ? rawRef : null;
         if (modelRef != null && !_syncedModelIds.contains(modelRef.id)) {
           modelIds.add(modelRef.id);
         }

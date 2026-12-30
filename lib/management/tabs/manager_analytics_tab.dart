@@ -773,7 +773,13 @@ class _MonthlyBarChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (series.isEmpty) return;
+    if (series.isEmpty ||
+        !size.width.isFinite ||
+        !size.height.isFinite ||
+        size.width <= 0 ||
+        size.height <= 0) {
+      return;
+    }
 
     var maxVal = 1;
     for (final pt in series) {
@@ -784,6 +790,7 @@ class _MonthlyBarChartPainter extends CustomPainter {
     const bottomLabelHeight = 20.0;
     const topPadding = 8.0;
     final chartHeight = size.height - bottomLabelHeight - topPadding;
+    if (!chartHeight.isFinite || chartHeight <= 0) return;
 
     // Subtle horizontal grid lines
     final gridPaint = Paint()

@@ -1045,7 +1045,7 @@ class _PlanningTabState extends State<PlanningTab> {
     }
 
     // Status Logic
-    final status = (data['status'] as String?) ?? 'pending_approval'; // Default to pending if missing
+    final status = data['status']?.toString() ?? 'pending_approval'; // Default to pending if missing
     
     // Normalize status for display and logic
     final isApproved = status == 'approved' || status == 'Planned'; // 'Planned' is legacy for Approved

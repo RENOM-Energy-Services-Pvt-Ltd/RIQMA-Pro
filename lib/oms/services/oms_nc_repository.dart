@@ -134,14 +134,238 @@ class OmsNcRepository {
   final Map<String, String> _materialStatusLabelToId = <String, String>{};
   final Map<String, Stream<OmsNcFeedSnapshot>> _ncFeedStreams = {};
   final Map<String, OmsNcFeedSnapshot> _latestNcFeeds = {};
+  final Map<String, Future<void> Function()> _activeFeedRefreshers = {};
+  final Map<String, Stream<int>> _pendingCountStreams = {};
+  final Map<String, int> _latestPendingCounts = {};
+
+  static const int _whereInChunkSize = 10;
+  static const List<String> _hotWorkflowStages = <String>[
+    'pending_site_incharge',
+    'pending_auditor',
+    'pending_manager',
+    'rework_engineer',
+    'rework_incharge',
+  ];
+  static const List<String> _activeNcStatuses = <String>[
+    'open',
+    'pending_review',
+    'rejected',
+    'Not OK',
+  ];
 
   /// Clears cached NC feed streams and snapshots (should be called on logout).
   void clearCache() {
     _ncFeedStreams.clear();
     _latestNcFeeds.clear();
+    _activeFeedRefreshers.clear();
+    _pendingCountStreams.clear();
+    _latestPendingCounts.clear();
     _cachedWorkmanPenaltyMap = null;
     _rootCauseLabelToId.clear();
     _materialStatusLabelToId.clear();
+  }
+
+  Future<void> _triggerMutationRefresh() async {
+    final refreshers = List<Future<void> Function()>.of(
+      _activeFeedRefreshers.values,
+    );
+    if (refreshers.isEmpty) return;
+    try {
+      await Future.wait(refreshers.map((fn) => fn()));
+    } catch (e) {
+      debugPrint('OmsNcRepository._triggerMutationRefresh notice: $e');
+    }
+  }
+
+  static List<List<String>> _chunkValues(Iterable<String> values) {
+    final clean = values
+        .map((v) => v.trim())
+        .where((v) => v.isNotEmpty)
+        .toSet()
+        .toList();
+    if (clean.isEmpty) return const <List<String>>[];
+    final chunks = <List<String>>[];
+    for (var i = 0; i < clean.length; i += _whereInChunkSize) {
+      final end = min(i + _whereInChunkSize, clean.length);
+      chunks.add(clean.sublist(i, end));
+    }
+    return chunks;
+  }
+
+  String _buildStreamKey(OmsUserProfile profile) {
+    final sites = profile.assignedSites
+        .map((site) => site.trim().toLowerCase())
+        .toList()
+      ..sort();
+    final siteIds = profile.assignedSiteIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toList()
+      ..sort();
+    return [
+      profile.uid,
+      profile.role.name,
+      profile.assignedState.trim().toLowerCase(),
+      profile.assignedStateId.trim(),
+      sites.join(','),
+      siteIds.join(','),
+    ].join('|');
+  }
+
+  List<Query<Map<String, dynamic>>> _buildSiteScopedAuditQueries(
+    OmsUserProfile effectiveProfile,
+  ) {
+    final queries = <Query<Map<String, dynamic>>>[];
+    final col = _firestore.collection('audit_submissions');
+
+    for (final chunk in _chunkValues(effectiveProfile.assignedSiteIds)) {
+      queries.add(col.where('site_id', whereIn: chunk));
+    }
+    for (final chunk in _chunkValues(effectiveProfile.assignedSites)) {
+      queries
+        ..add(col.where('site_name', whereIn: chunk))
+        ..add(col.where('site', whereIn: chunk));
+    }
+    return queries;
+  }
+
+  Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>> _fetchScopedNcDocs(
+    OmsUserProfile effectiveProfile,
+  ) async {
+    final col = _firestore.collection('ncs');
+    final byId = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+
+    void mergeSnap(QuerySnapshot<Map<String, dynamic>> snap) {
+      for (final doc in snap.docs) {
+        byId[doc.id] = doc;
+      }
+    }
+
+    Future<QuerySnapshot<Map<String, dynamic>>?> safeGet(
+      Query<Map<String, dynamic>> query, {
+      Duration timeout = const Duration(seconds: 10),
+    }) async {
+      try {
+        return await query.get().timeout(timeout);
+      } catch (e) {
+        debugPrint('OmsNcRepository: scoped ncs query notice: $e');
+        return null;
+      }
+    }
+
+    final isSiteScopedUser =
+        (effectiveProfile.isSiteEngineer || effectiveProfile.isSiteIncharge) &&
+            (effectiveProfile.assignedSiteIds.isNotEmpty ||
+                effectiveProfile.assignedSites.isNotEmpty);
+
+    if (isSiteScopedUser) {
+      final queries = <Query<Map<String, dynamic>>>[
+        for (final chunk in _chunkValues(effectiveProfile.assignedSiteIds))
+          col.where('site_id', whereIn: chunk),
+        for (final chunk in _chunkValues(effectiveProfile.assignedSites)) ...[
+          col.where('site_name', whereIn: chunk),
+          col.where('site', whereIn: chunk),
+        ],
+      ];
+      for (final q in queries) {
+        final snap = await safeGet(q);
+        if (snap != null) mergeSnap(snap);
+      }
+      return byId.values.toList();
+    }
+
+    final hasStateScope = !effectiveProfile.isManager &&
+        (effectiveProfile.assignedStateId.isNotEmpty ||
+            (effectiveProfile.assignedState.isNotEmpty &&
+                effectiveProfile.assignedState.toLowerCase() != 'all'));
+
+    if (hasStateScope) {
+      final stateId = effectiveProfile.assignedStateId.trim();
+      final stateName = effectiveProfile.assignedState.trim();
+      final queries = <Query<Map<String, dynamic>>>[
+        if (stateId.isNotEmpty) col.where('state_id', isEqualTo: stateId),
+        if (stateName.isNotEmpty && stateName.toLowerCase() != 'all') ...[
+          col.where('state_name', isEqualTo: stateName),
+          col.where('state', isEqualTo: stateName),
+        ],
+      ];
+
+      // Include historical NCs missing `state_name` by matching master sites in this state.
+      final stateSiteNames = CanonicalSchema.siteNamesForState(
+        stateId: stateId,
+        stateName: stateName,
+      );
+      final stateSiteIds = CanonicalSchema.siteIdsForState(
+        stateId: stateId,
+        stateName: stateName,
+      );
+      for (final chunk in _chunkValues(stateSiteNames).take(4)) {
+        queries.add(col.where('site_name', whereIn: chunk));
+      }
+      for (final chunk in _chunkValues(stateSiteIds).take(4)) {
+        queries.add(col.where('site_id', whereIn: chunk));
+      }
+
+      for (var i = 0; i < queries.length; i += 3) {
+        final batch = queries.sublist(i, min(i + 3, queries.length));
+        final snaps = await Future.wait(batch.map(safeGet));
+        for (final snap in snaps) {
+          if (snap != null) mergeSnap(snap);
+        }
+        await Future<void>.delayed(Duration.zero);
+      }
+      return byId.values.toList();
+    }
+
+    // Manager / All-States: bounded active NC pagination (max 6 * 300 = 1,800 docs)
+    // plus recent workflow-closed NCs; never downloads 11k+ closed legacy archive docs.
+    const pageSize = 300;
+    const maxPages = 6;
+    QueryDocumentSnapshot<Map<String, dynamic>>? lastDoc;
+    var usedFallback = false;
+
+    for (var page = 0; page < maxPages; page++) {
+      var query = col
+          .where('status', whereIn: _activeNcStatuses)
+          .orderBy(FieldPath.documentId)
+          .limit(pageSize);
+      if (lastDoc != null) {
+        query = query.startAfterDocument(lastDoc);
+      }
+      try {
+        final snap = await query.get().timeout(const Duration(seconds: 12));
+        if (snap.docs.isEmpty) break;
+        mergeSnap(snap);
+        if (snap.docs.length < pageSize) break;
+        lastDoc = snap.docs.last;
+        await Future<void>.delayed(Duration.zero);
+      } catch (e) {
+        debugPrint('OmsNcRepository: active ncs paginated fetch notice: $e');
+        usedFallback = page == 0;
+        break;
+      }
+    }
+
+    if (usedFallback) {
+      final fallbackSnap = await safeGet(
+        col.where('status', whereIn: _activeNcStatuses).limit(pageSize),
+        timeout: const Duration(seconds: 12),
+      );
+      if (fallbackSnap != null) mergeSnap(fallbackSnap);
+    }
+
+    final closedWorkflowSnap = await safeGet(
+      col
+          .where(
+            CanonicalSchema.closureWorkflowStage,
+            isEqualTo: NcWorkflowStage.closedApproved.key,
+          )
+          .limit(pageSize),
+      timeout: const Duration(seconds: 10),
+    );
+    if (closedWorkflowSnap != null) mergeSnap(closedWorkflowSnap);
+
+    return byId.values.toList();
   }
 
   Future<Map<String, bool>> _getWorkmanPenaltyMap() async {
@@ -173,32 +397,24 @@ class OmsNcRepository {
 
   /// Real-time feed of NC items and approved audits scoped to [profile].
   Stream<OmsNcFeedSnapshot> watchNcFeed(OmsUserProfile profile) {
-    final sites = profile.assignedSites
-        .map((site) => site.trim().toLowerCase())
-        .toList()
-      ..sort();
-    final siteIds = profile.assignedSiteIds
-        .map((id) => id.trim())
-        .where((id) => id.isNotEmpty)
-        .toList()
-      ..sort();
-    final streamKey = [
-      profile.uid,
-      profile.role.name,
-      profile.assignedState.trim().toLowerCase(),
-      profile.assignedStateId.trim(),
-      sites.join(','),
-      siteIds.join(','),
-    ].join('|');
+    final streamKey = _buildStreamKey(profile);
     final cachedStream = _ncFeedStreams[streamKey];
     if (cachedStream != null) return _replayLatestFeed(streamKey, cachedStream);
 
-    final auditSourceStream = _useSharedCache
-        ? FirestoreCollectionCache.instance.watchAuditSubmissions()
-        : _firestore.collection('audit_submissions').snapshots();
-    final ncSourceStream = _useSharedCache
-        ? FirestoreCollectionCache.instance.watchNcs()
-        : _firestore.collection('ncs').snapshots();
+    if (!_useSharedCache) {
+      return _watchNcFeedUnscopedForTesting(profile, streamKey);
+    }
+    return _watchNcFeedScopedProduction(profile, streamKey);
+  }
+
+  /// Isolated test-only feed using `FakeFirebaseFirestore` directly with no timers.
+  Stream<OmsNcFeedSnapshot> _watchNcFeedUnscopedForTesting(
+    OmsUserProfile profile,
+    String streamKey,
+  ) {
+    final auditSourceStream =
+        _firestore.collection('audit_submissions').snapshots();
+    final ncSourceStream = _firestore.collection('ncs').snapshots();
 
     final approvedDocsById = <String, Map<String, dynamic>>{};
     final ncItemsByAuditId = <String, List<OmsNcItem>>{};
@@ -209,48 +425,55 @@ class OmsNcRepository {
     var hasNcSnap = false;
     var isEmitting = false;
     var emitPending = false;
-    Timer? idleCloseTimer;
     QuerySnapshot<Map<String, dynamic>>? lastAuditSnap;
 
     void parseSingleDoc(String docId, Map<String, dynamic> data) {
-      if (!_isApprovedAudit(data) || !_matchesUserScope(data, profile)) {
+      try {
+        if (!_isApprovedAudit(data) || !_matchesUserScope(data, profile)) {
+          approvedDocsById.remove(docId);
+          ncItemsByAuditId.remove(docId);
+          return;
+        }
+        approvedDocsById[docId] = <String, dynamic>{'id': docId, ...data};
+        final auditData = data['audit_data'];
+        if (auditData is! Map) {
+          ncItemsByAuditId.remove(docId);
+          return;
+        }
+        final parsedItems = <OmsNcItem>[];
+        for (final entry in auditData.entries) {
+          final rawTask = entry.value;
+          if (rawTask is! Map) continue;
+          final taskMap = rawTask is Map<String, dynamic>
+              ? rawTask
+              : Map<String, dynamic>.from(rawTask);
+          final status =
+              taskMap['status']?.toString().trim().toLowerCase() ?? '';
+          if (status != 'not ok') continue;
+          try {
+            parsedItems.add(
+              OmsNcItem.fromTaskMap(
+                auditId: docId,
+                taskKey: entry.key.toString(),
+                auditDoc: data,
+                taskMap: taskMap,
+              ),
+            );
+          } catch (e) {
+            debugPrint(
+              'OmsNcRepository: skipping malformed task $docId/${entry.key}: $e',
+            );
+          }
+        }
+        if (parsedItems.isEmpty) {
+          ncItemsByAuditId.remove(docId);
+        } else {
+          ncItemsByAuditId[docId] = parsedItems;
+        }
+      } catch (e) {
+        debugPrint('OmsNcRepository: skipping malformed audit $docId: $e');
         approvedDocsById.remove(docId);
         ncItemsByAuditId.remove(docId);
-        return;
-      }
-
-      approvedDocsById[docId] = <String, dynamic>{'id': docId, ...data};
-
-      final auditData = data['audit_data'];
-      if (auditData is! Map) {
-        ncItemsByAuditId.remove(docId);
-        return;
-      }
-
-      final parsedItems = <OmsNcItem>[];
-      for (final entry in auditData.entries) {
-        final rawTask = entry.value;
-        if (rawTask is! Map) continue;
-        final taskMap = rawTask is Map<String, dynamic>
-            ? rawTask
-            : Map<String, dynamic>.from(rawTask);
-        final status = taskMap['status']?.toString().trim().toLowerCase() ?? '';
-        if (status != 'not ok') continue;
-
-        parsedItems.add(
-          OmsNcItem.fromTaskMap(
-            auditId: docId,
-            taskKey: entry.key.toString(),
-            auditDoc: data,
-            taskMap: taskMap,
-          ),
-        );
-      }
-
-      if (parsedItems.isEmpty) {
-        ncItemsByAuditId.remove(docId);
-      } else {
-        ncItemsByAuditId[docId] = parsedItems;
       }
     }
 
@@ -304,10 +527,364 @@ class OmsNcRepository {
         }
       }
 
-      // Merge scoped `ncs` docs: reconcile closures & include historical/standalone NCs
-      // (1-to-1 parity with `riqma-webapp`).
-      for (final ncDoc in ncDocsSnapshot) {
-        final ncData = ncDoc.data();
+      _mergeNcDocsIntoMap(
+        ncDocs: ncDocsSnapshot.map((d) => MapEntry(d.id, d.data())),
+        profile: profile,
+        itemsByCompositeId: itemsByCompositeId,
+      );
+
+      final approvedDocs = approvedDocsById.values.toList(growable: false);
+      final items = _sortFeedItems(itemsByCompositeId.values.toList());
+
+      final feed = OmsNcFeedSnapshot(
+        items: items,
+        approvedAuditDocs: approvedDocs,
+        workmanPenaltyMap: workmanMap,
+      );
+      _latestNcFeeds[streamKey] = feed;
+      if (!controller.isClosed) controller.add(feed);
+    }
+
+    Future<void> emitCombined() async {
+      if (isEmitting) {
+        emitPending = true;
+        return;
+      }
+      isEmitting = true;
+      try {
+        do {
+          emitPending = false;
+          await runEmitOnce();
+        } while (emitPending && !controller.isClosed);
+      } finally {
+        isEmitting = false;
+      }
+    }
+
+    controller = StreamController<OmsNcFeedSnapshot>.broadcast(
+      onListen: () {
+        auditSub ??= auditSourceStream.listen(
+          (snap) {
+            lastAuditSnap = snap;
+            hasAuditSnap = true;
+            unawaited(emitCombined());
+          },
+          onError: (Object err, StackTrace st) {
+            if (!controller.isClosed) controller.addError(err, st);
+          },
+        );
+        ncSub ??= ncSourceStream.listen(
+          (snap) {
+            latestNcDocs =
+                List<QueryDocumentSnapshot<Map<String, dynamic>>>.unmodifiable(
+              snap.docs,
+            );
+            hasNcSnap = true;
+            if (hasAuditSnap) {
+              unawaited(emitCombined());
+            }
+          },
+          onError: (Object err) {
+            debugPrint('OmsNcRepository: ncs stream notice: $err');
+            hasNcSnap = true;
+            if (hasAuditSnap) {
+              unawaited(emitCombined());
+            }
+          },
+        );
+      },
+      onCancel: () {
+        if (!controller.hasListener) {
+          unawaited(auditSub?.cancel());
+          unawaited(ncSub?.cancel());
+          auditSub = null;
+          ncSub = null;
+          _ncFeedStreams.remove(streamKey);
+          if (!controller.isClosed) {
+            unawaited(controller.close());
+          }
+        }
+      },
+    );
+
+    _ncFeedStreams[streamKey] = controller.stream;
+    return _replayLatestFeed(streamKey, controller.stream);
+  }
+
+  /// Production feed: scopes `audit_submissions` and `ncs` server-side and uses
+  /// a tiny hot workflow listener instead of downloading 17k+ unfiltered `ncs`.
+  Stream<OmsNcFeedSnapshot> _watchNcFeedScopedProduction(
+    OmsUserProfile profile,
+    String streamKey,
+  ) {
+    final auditSlotDocs = <Map<String, Map<String, dynamic>>>[];
+    final auditSlotReady = <bool>[];
+    final baselineNcDocsById = <String, Map<String, dynamic>>{};
+    final hotNcDocsById = <String, Map<String, dynamic>>{};
+    final subs = <StreamSubscription<dynamic>>[];
+    Timer? idleCloseTimer;
+    var disposed = false;
+    var started = false;
+    var baselineLoaded = false;
+    var isEmitting = false;
+    var emitPending = false;
+    var pendingRefetchBaseline = false;
+    var effectiveProfile = profile;
+
+    late final StreamController<OmsNcFeedSnapshot> controller;
+
+    Future<void> runEmitOnce({required bool refetchBaseline}) async {
+      if (disposed || controller.isClosed) return;
+      final workmanMap = await _getWorkmanPenaltyMap();
+      if (disposed || controller.isClosed) return;
+
+      if (refetchBaseline || !baselineLoaded) {
+        final scopedDocs = await _fetchScopedNcDocs(effectiveProfile);
+        if (disposed || controller.isClosed) return;
+        baselineNcDocsById.clear();
+        for (final doc in scopedDocs) {
+          baselineNcDocsById[doc.id] = doc.data();
+        }
+        baselineLoaded = true;
+      }
+
+      final mergedAuditDocs = <String, Map<String, dynamic>>{};
+      for (final slot in auditSlotDocs) {
+        mergedAuditDocs.addAll(slot);
+      }
+
+      final approvedDocs = <Map<String, dynamic>>[];
+      final itemsByCompositeId = <String, OmsNcItem>{};
+
+      for (final entry in mergedAuditDocs.entries) {
+        final docId = entry.key;
+        final data = entry.value;
+        try {
+          if (!_isApprovedAudit(data) ||
+              !_matchesUserScope(data, effectiveProfile)) {
+            continue;
+          }
+          approvedDocs.add(<String, dynamic>{'id': docId, ...data});
+          final auditData = data['audit_data'];
+          if (auditData is! Map) continue;
+          for (final taskEntry in auditData.entries) {
+            final rawTask = taskEntry.value;
+            if (rawTask is! Map) continue;
+            final taskMap = rawTask is Map<String, dynamic>
+                ? rawTask
+                : Map<String, dynamic>.from(rawTask);
+            final status =
+                taskMap['status']?.toString().trim().toLowerCase() ?? '';
+            if (status != 'not ok') continue;
+            try {
+              final item = OmsNcItem.fromTaskMap(
+                auditId: docId,
+                taskKey: taskEntry.key.toString(),
+                auditDoc: data,
+                taskMap: taskMap,
+              );
+              itemsByCompositeId[item.compositeId] = item;
+            } catch (e) {
+              debugPrint(
+                'OmsNcRepository: skipping malformed task $docId/${taskEntry.key}: $e',
+              );
+            }
+          }
+        } catch (e) {
+          debugPrint('OmsNcRepository: skipping malformed audit $docId: $e');
+        }
+      }
+
+      final mergedNcDocs = <String, Map<String, dynamic>>{
+        ...baselineNcDocsById,
+        ...hotNcDocsById,
+      };
+      _mergeNcDocsIntoMap(
+        ncDocs: mergedNcDocs.entries,
+        profile: effectiveProfile,
+        itemsByCompositeId: itemsByCompositeId,
+      );
+
+      final feed = OmsNcFeedSnapshot(
+        items: _sortFeedItems(itemsByCompositeId.values.toList()),
+        approvedAuditDocs: approvedDocs,
+        workmanPenaltyMap: workmanMap,
+      );
+      _latestNcFeeds[streamKey] = feed;
+      if (!controller.isClosed) controller.add(feed);
+    }
+
+    Future<void> emitCombined({bool refetchBaseline = false}) async {
+      if (isEmitting) {
+        emitPending = true;
+        if (refetchBaseline) pendingRefetchBaseline = true;
+        return;
+      }
+      isEmitting = true;
+      var nextRefetch = refetchBaseline;
+      try {
+        do {
+          emitPending = false;
+          pendingRefetchBaseline = false;
+          await runEmitOnce(refetchBaseline: nextRefetch);
+          nextRefetch = pendingRefetchBaseline;
+        } while (emitPending && !disposed && !controller.isClosed);
+      } catch (e, st) {
+        debugPrint('OmsNcRepository: scoped feed error: $e');
+        if (!disposed && !controller.isClosed) {
+          controller.addError(e, st);
+        }
+      } finally {
+        isEmitting = false;
+      }
+    }
+
+    Future<void> initScopedStreams() async {
+      try {
+        await CanonicalSchema.preloadMasterLookups(firestore: _firestore);
+        if (disposed || controller.isClosed) return;
+        effectiveProfile = profile.resolveMasterLabels();
+
+        final isSiteScopedUser =
+            (effectiveProfile.isSiteEngineer ||
+                    effectiveProfile.isSiteIncharge) &&
+                (effectiveProfile.assignedSiteIds.isNotEmpty ||
+                    effectiveProfile.assignedSites.isNotEmpty);
+
+        List<Stream<QuerySnapshot<Map<String, dynamic>>>> auditStreams;
+        if (isSiteScopedUser) {
+          final siteQueries = _buildSiteScopedAuditQueries(effectiveProfile);
+          auditStreams = siteQueries.isNotEmpty
+              ? siteQueries.map((q) => q.snapshots()).toList()
+              : <Stream<QuerySnapshot<Map<String, dynamic>>>>[
+                  _firestore
+                      .collection('audit_submissions')
+                      .where('status', isEqualTo: 'approved')
+                      .snapshots(),
+                ];
+        } else if (FirestoreCollectionCache.instance.latestAuditSubmissions !=
+            null) {
+          auditStreams = <Stream<QuerySnapshot<Map<String, dynamic>>>>[
+            FirestoreCollectionCache.instance.watchAuditSubmissions(),
+          ];
+        } else {
+          auditStreams = <Stream<QuerySnapshot<Map<String, dynamic>>>>[
+            _firestore
+                .collection('audit_submissions')
+                .where('status', isEqualTo: 'approved')
+                .snapshots(),
+          ];
+        }
+
+        auditSlotDocs.addAll(
+          List.generate(
+            auditStreams.length,
+            (_) => <String, Map<String, dynamic>>{},
+          ),
+        );
+        auditSlotReady.addAll(List.filled(auditStreams.length, false));
+
+        for (var i = 0; i < auditStreams.length; i++) {
+          final slotIndex = i;
+          final sub = auditStreams[slotIndex].listen(
+            (snap) {
+              if (disposed) return;
+              auditSlotDocs[slotIndex] = <String, Map<String, dynamic>>{
+                for (final doc in snap.docs) doc.id: doc.data(),
+              };
+              auditSlotReady[slotIndex] = true;
+              if (auditSlotReady.every((r) => r)) {
+                unawaited(emitCombined(refetchBaseline: !baselineLoaded));
+              }
+            },
+            onError: (Object err, StackTrace st) {
+              debugPrint('OmsNcRepository: audit slot $slotIndex error: $err');
+              auditSlotReady[slotIndex] = true;
+              if (!controller.isClosed && auditSlotReady.every((r) => r)) {
+                unawaited(emitCombined(refetchBaseline: !baselineLoaded));
+              }
+            },
+          );
+          subs.add(sub);
+        }
+
+        // Hot listener for active workflow stage transitions only (tiny slice).
+        final hotSub = _firestore
+            .collection('ncs')
+            .where(
+              CanonicalSchema.closureWorkflowStage,
+              whereIn: _hotWorkflowStages,
+            )
+            .snapshots()
+            .listen(
+          (snap) {
+            if (disposed) return;
+            hotNcDocsById
+              ..clear()
+              ..addEntries(snap.docs.map((d) => MapEntry(d.id, d.data())));
+            if (auditSlotReady.isNotEmpty && auditSlotReady.every((r) => r)) {
+              unawaited(emitCombined());
+            }
+          },
+          onError: (Object err) {
+            debugPrint('OmsNcRepository: hot workflow ncs notice: $err');
+          },
+        );
+        subs.add(hotSub);
+      } catch (e, st) {
+        if (!disposed && !controller.isClosed) {
+          controller.addError(e, st);
+        }
+      }
+    }
+
+    _activeFeedRefreshers[streamKey] = () => emitCombined(refetchBaseline: true);
+
+    controller = StreamController<OmsNcFeedSnapshot>.broadcast(
+      onListen: () {
+        idleCloseTimer?.cancel();
+        idleCloseTimer = null;
+        if (!started) {
+          started = true;
+          unawaited(initScopedStreams());
+        }
+      },
+      onCancel: () {
+        if (!controller.hasListener) {
+          idleCloseTimer?.cancel();
+          idleCloseTimer = Timer(const Duration(seconds: 3), () {
+            if (!controller.hasListener) {
+              disposed = true;
+              for (final sub in subs) {
+                unawaited(sub.cancel());
+              }
+              subs.clear();
+              _activeFeedRefreshers.remove(streamKey);
+              _ncFeedStreams.remove(streamKey);
+              if (!controller.isClosed) {
+                unawaited(controller.close());
+              }
+            }
+          });
+        }
+      },
+    );
+
+    _ncFeedStreams[streamKey] = controller.stream;
+    return _replayLatestFeed(streamKey, controller.stream);
+  }
+
+  void _mergeNcDocsIntoMap({
+    required Iterable<MapEntry<String, Map<String, dynamic>>> ncDocs,
+    required OmsUserProfile profile,
+    required Map<String, OmsNcItem> itemsByCompositeId,
+  }) {
+    // Merge scoped `ncs` docs: reconcile closures & include historical/standalone NCs
+    // (1-to-1 parity with `riqma-webapp`).
+    for (final entry in ncDocs) {
+      final docId = entry.key;
+      final ncData = entry.value;
+      try {
         if (ncData['is_deleted'] == true || ncData['deleted'] == true) continue;
         final rawStatus = (ncData['status'] ?? ncData['nc_status'] ?? '')
             .toString()
@@ -321,7 +898,7 @@ class OmsNcRepository {
         }
         if (!_matchesUserScope(ncData, profile)) continue;
 
-        final ncItem = OmsNcItem.fromNcDoc(docId: ncDoc.id, data: ncData);
+        final ncItem = OmsNcItem.fromNcDoc(docId: docId, data: ncData);
         final auditPairKey =
             (ncItem.auditId.isNotEmpty && ncItem.taskKey.isNotEmpty)
                 ? '${ncItem.auditId}_${ncItem.taskKey}'
@@ -362,121 +939,34 @@ class OmsNcRepository {
         }
 
         final isHistoricalOrStandalone =
-            CanonicalSchema.isHistoricalImportMap(ncData, docId: ncDoc.id) ||
-                CanonicalSchema.isLegacyDirectNcMap(ncDoc.id, ncData) ||
+            CanonicalSchema.isHistoricalImportMap(ncData, docId: docId) ||
+                CanonicalSchema.isLegacyDirectNcMap(docId, ncData) ||
                 ncItem.auditId.trim().isEmpty;
         if (isHistoricalOrStandalone) {
           itemsByCompositeId[ncItem.compositeId] = ncItem;
         }
-      }
-
-      final approvedDocs = approvedDocsById.values.toList(growable: false);
-      final items = itemsByCompositeId.values.toList()
-        ..sort((a, b) {
-          final stageCmp = a.stage.stepIndex.compareTo(b.stage.stepIndex);
-          if (stageCmp != 0) return stageCmp;
-          if (a.auditId.isNotEmpty && a.auditId == b.auditId) {
-            final idCmp = AuditNcIdService.compareNcIdsForAudit(
-              a.ncUniqueId,
-              b.ncUniqueId,
-            );
-            if (idCmp != 0) return idCmp;
-          }
-          final dA = a.auditDate ?? DateTime(2000);
-          final dB = b.auditDate ?? DateTime(2000);
-          return dB.compareTo(dA);
-        });
-
-      final feed = OmsNcFeedSnapshot(
-        items: items,
-        approvedAuditDocs: approvedDocs,
-        workmanPenaltyMap: workmanMap,
-      );
-      _latestNcFeeds[streamKey] = feed;
-      if (!controller.isClosed) controller.add(feed);
-    }
-
-    Future<void> emitCombined() async {
-      if (isEmitting) {
-        emitPending = true;
-        return;
-      }
-      isEmitting = true;
-      try {
-        do {
-          emitPending = false;
-          await runEmitOnce();
-        } while (emitPending && !controller.isClosed);
-      } finally {
-        isEmitting = false;
+      } catch (e) {
+        debugPrint('OmsNcRepository: skipping malformed nc $docId: $e');
       }
     }
+  }
 
-    controller = StreamController<OmsNcFeedSnapshot>.broadcast(
-      onListen: () {
-        idleCloseTimer?.cancel();
-        idleCloseTimer = null;
-        auditSub ??= auditSourceStream.listen(
-          (snap) {
-            lastAuditSnap = snap;
-            hasAuditSnap = true;
-            unawaited(emitCombined());
-          },
-          onError: (Object err, StackTrace st) {
-            if (!controller.isClosed) controller.addError(err, st);
-          },
+  List<OmsNcItem> _sortFeedItems(List<OmsNcItem> items) {
+    items.sort((a, b) {
+      final stageCmp = a.stage.stepIndex.compareTo(b.stage.stepIndex);
+      if (stageCmp != 0) return stageCmp;
+      if (a.auditId.isNotEmpty && a.auditId == b.auditId) {
+        final idCmp = AuditNcIdService.compareNcIdsForAudit(
+          a.ncUniqueId,
+          b.ncUniqueId,
         );
-        ncSub ??= ncSourceStream.listen(
-          (snap) {
-            latestNcDocs = List<QueryDocumentSnapshot<Map<String, dynamic>>>.unmodifiable(
-              snap.docs,
-            );
-            hasNcSnap = true;
-            if (hasAuditSnap) {
-              unawaited(emitCombined());
-            }
-          },
-          onError: (Object err) {
-            debugPrint('OmsNcRepository: ncs stream notice: $err');
-            hasNcSnap = true;
-            if (hasAuditSnap) {
-              unawaited(emitCombined());
-            }
-          },
-        );
-      },
-      onCancel: () {
-        if (!controller.hasListener) {
-          if (!_useSharedCache) {
-            unawaited(auditSub?.cancel());
-            unawaited(ncSub?.cancel());
-            auditSub = null;
-            ncSub = null;
-            _ncFeedStreams.remove(streamKey);
-            if (!controller.isClosed) {
-              unawaited(controller.close());
-            }
-            return;
-          }
-          idleCloseTimer?.cancel();
-          idleCloseTimer = Timer(const Duration(seconds: 3), () {
-            if (!controller.hasListener) {
-              unawaited(auditSub?.cancel());
-              unawaited(ncSub?.cancel());
-              auditSub = null;
-              ncSub = null;
-              _ncFeedStreams.remove(streamKey);
-              if (!controller.isClosed) {
-                unawaited(controller.close());
-              }
-            }
-          });
-        }
-      },
-    );
-
-    _ncFeedStreams[streamKey] = controller.stream;
-    return _replayLatestFeed(streamKey, controller.stream);
+        if (idCmp != 0) return idCmp;
+      }
+      final dA = a.auditDate ?? DateTime(2000);
+      final dB = b.auditDate ?? DateTime(2000);
+      return dB.compareTo(dA);
+    });
+    return items;
   }
 
   Stream<OmsNcFeedSnapshot> _replayLatestFeed(
@@ -501,10 +991,207 @@ class OmsNcRepository {
   }
 
   /// Watches pending review count for Auditor or Manager AppBar badge.
+  ///
+  /// In production (`_useSharedCache == true`), Auditor & Manager badge counts
+  /// combine the shared `audit_submissions` stream with a single stage-filtered
+  /// `ncs` query (typically 0-25 docs) instead of loading 17k+ `ncs` documents.
   Stream<int> watchPendingActionCount(OmsUserProfile profile) {
-    return watchNcFeed(profile).map((feed) {
-      return feed.items.where((item) => item.stage.canRoleAct(profile.role)).length;
-    });
+    if (!_useSharedCache ||
+        (profile.role != OmsUserRole.auditor &&
+            profile.role != OmsUserRole.manager)) {
+      return watchNcFeed(profile).map((feed) {
+        return feed.items
+            .where((item) => item.stage.canRoleAct(profile.role))
+            .length;
+      }).distinct();
+    }
+
+    final streamKey = _buildStreamKey(profile);
+    final cached = _pendingCountStreams[streamKey];
+    if (cached != null) {
+      return Stream<int>.multi((controller) {
+        final latest = _latestPendingCounts[streamKey];
+        if (latest != null) controller.add(latest);
+        final sub = cached.listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+        controller.onCancel = sub.cancel;
+      }, isBroadcast: true);
+    }
+
+    final targetStageKey = profile.role == OmsUserRole.manager
+        ? NcWorkflowStage.pendingManager.key
+        : NcWorkflowStage.pendingAuditor.key;
+
+    late final StreamController<int> controller;
+    final subs = <StreamSubscription<dynamic>>[];
+    Timer? idleCloseTimer;
+    var disposed = false;
+    var started = false;
+    var effectiveProfile = profile;
+    QuerySnapshot<Map<String, dynamic>>? lastAuditSnap;
+    var latestStageNcDocs =
+        const <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+
+    void recomputeCount() {
+      if (disposed || controller.isClosed) return;
+      final auditSnap = lastAuditSnap;
+      if (auditSnap == null) return;
+
+      final matchingCompositeIds = <String>{};
+      for (final doc in auditSnap.docs) {
+        try {
+          final data = doc.data();
+          if (!_isApprovedAudit(data) ||
+              !_matchesUserScope(data, effectiveProfile)) {
+            continue;
+          }
+          final auditData = data['audit_data'];
+          if (auditData is! Map) continue;
+          for (final entry in auditData.entries) {
+            final rawTask = entry.value;
+            if (rawTask is! Map) continue;
+            final status =
+                rawTask['status']?.toString().trim().toLowerCase() ?? '';
+            if (status != 'not ok') continue;
+            final taskMap = rawTask is Map<String, dynamic>
+                ? rawTask
+                : Map<String, dynamic>.from(rawTask);
+            final stageKey = CanonicalSchema.readWorkflowStage(taskMap)
+                .trim()
+                .toLowerCase();
+            if (stageKey == targetStageKey) {
+              matchingCompositeIds.add('${doc.id}_${entry.key}');
+            }
+          }
+        } catch (e) {
+          debugPrint('OmsNcRepository: badge count skip audit ${doc.id}: $e');
+        }
+      }
+
+      for (final ncDoc in latestStageNcDocs) {
+        try {
+          final ncData = ncDoc.data();
+          if (ncData['is_deleted'] == true || ncData['deleted'] == true) {
+            continue;
+          }
+          if (!_matchesUserScope(ncData, effectiveProfile)) continue;
+          final auditId = (ncData['audit_id'] ?? '').toString().trim();
+          final taskKey = (ncData['task_key'] ?? '').toString().trim();
+          final pairKey = (auditId.isNotEmpty && taskKey.isNotEmpty)
+              ? '${auditId}_$taskKey'
+              : ncDoc.id;
+          if (CanonicalSchema.isNcClosed(ncData)) {
+            matchingCompositeIds
+              ..remove(pairKey)
+              ..remove(ncDoc.id);
+          } else {
+            matchingCompositeIds.add(pairKey);
+          }
+        } catch (e) {
+          debugPrint('OmsNcRepository: badge count skip nc ${ncDoc.id}: $e');
+        }
+      }
+
+      final nextCount = matchingCompositeIds.length;
+      if (_latestPendingCounts[streamKey] != nextCount) {
+        _latestPendingCounts[streamKey] = nextCount;
+        if (!controller.isClosed) controller.add(nextCount);
+      } else if (_latestPendingCounts.containsKey(streamKey) &&
+          !controller.isClosed) {
+        controller.add(nextCount);
+      }
+    }
+
+    Future<void> initCountStreams() async {
+      try {
+        await CanonicalSchema.preloadMasterLookups(firestore: _firestore);
+        if (disposed || controller.isClosed) return;
+        effectiveProfile = profile.resolveMasterLabels();
+
+        subs
+          ..add(
+            FirestoreCollectionCache.instance.watchAuditSubmissions().listen(
+              (snap) {
+                lastAuditSnap = snap;
+                recomputeCount();
+              },
+              onError: (Object err, StackTrace st) {
+                if (!controller.isClosed) controller.addError(err, st);
+              },
+            ),
+          )
+          ..add(
+            _firestore
+                .collection('ncs')
+                .where(
+                  CanonicalSchema.closureWorkflowStage,
+                  isEqualTo: targetStageKey,
+                )
+                .snapshots()
+                .listen(
+              (snap) {
+                latestStageNcDocs =
+                    List<QueryDocumentSnapshot<Map<String, dynamic>>>.unmodifiable(
+                  snap.docs,
+                );
+                recomputeCount();
+              },
+              onError: (Object err) {
+                debugPrint('OmsNcRepository: badge stage ncs notice: $err');
+              },
+            ),
+          );
+      } catch (e, st) {
+        if (!disposed && !controller.isClosed) {
+          controller.addError(e, st);
+        }
+      }
+    }
+
+    controller = StreamController<int>.broadcast(
+      onListen: () {
+        idleCloseTimer?.cancel();
+        idleCloseTimer = null;
+        if (!started) {
+          started = true;
+          unawaited(initCountStreams());
+        }
+      },
+      onCancel: () {
+        if (!controller.hasListener) {
+          idleCloseTimer?.cancel();
+          idleCloseTimer = Timer(const Duration(seconds: 3), () {
+            if (!controller.hasListener) {
+              disposed = true;
+              for (final sub in subs) {
+                unawaited(sub.cancel());
+              }
+              subs.clear();
+              _pendingCountStreams.remove(streamKey);
+              if (!controller.isClosed) {
+                unawaited(controller.close());
+              }
+            }
+          });
+        }
+      },
+    );
+
+    final distinctStream = controller.stream.distinct();
+    _pendingCountStreams[streamKey] = distinctStream;
+    return Stream<int>.multi((out) {
+      final latest = _latestPendingCounts[streamKey];
+      if (latest != null) out.add(latest);
+      final sub = distinctStream.listen(
+        out.add,
+        onError: out.addError,
+        onDone: out.close,
+      );
+      out.onCancel = sub.cancel;
+    }, isBroadcast: true);
   }
 
   bool _isApprovedAudit(Map<String, dynamic> data) {
@@ -928,6 +1615,7 @@ class OmsNcRepository {
       actor: actor,
       remark: closureRemark.trim(),
     );
+    await _triggerMutationRefresh();
   }
 
   /// Assigns an open NC to a specific Site Engineer.
@@ -974,6 +1662,7 @@ class OmsNcRepository {
         'assignedEngineerName': engineer.name,
       },
     );
+    await _triggerMutationRefresh();
   }
 
   /// Stage 2: Site Incharge reviews closure -> Approve to Auditor OR Return to Engineer.
@@ -1075,6 +1764,7 @@ class OmsNcRepository {
       remark: remark.trim(),
       reworkTarget: approve ? '' : NcReworkTarget.engineer.key,
     );
+    await _triggerMutationRefresh();
   }
 
   /// Stage 3: Auditor verifies closure.
@@ -1224,6 +1914,7 @@ class OmsNcRepository {
       remark: remark.trim(),
       reworkTarget: approve ? '' : reworkTarget.key,
     );
+    await _triggerMutationRefresh();
   }
 
   /// Stage 4: Manager final approval (atomic sync to `SQA RIQMA MIS`) OR Return to Engineer/Incharge.
@@ -1446,6 +2137,7 @@ class OmsNcRepository {
       remark: remark.trim(),
       reworkTarget: approve ? '' : reworkTarget.key,
     );
+    await _triggerMutationRefresh();
   }
 
   Future<void> _syncMisClosureDoc({

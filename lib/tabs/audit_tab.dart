@@ -8,6 +8,7 @@ import '../screens/audit_main_categories_screen.dart';
 
 import '../services/audit_manager.dart';
 import '../services/sync_service.dart';
+import '../utils/canonical_schema.dart';
 import '../widgets/app_skeleton.dart';
 import '../widgets/renom_loading_indicator.dart';
 import '../widgets/searchable_dropdown.dart';
@@ -163,12 +164,11 @@ class _AuditTabState extends State<AuditTab> {
               // Extract data safely
 
               // Helper Logic inside the list builder
-              final plannedTs = data['planned_date'] as Timestamp?;
+              final plannedDate = CanonicalSchema.parseDate(data['planned_date']);
               var statusText = 'No Date';
               Color statusColor = Colors.grey;
               
-              if (plannedTs != null) {
-                final plannedDate = plannedTs.toDate();
+              if (plannedDate != null) {
                 final now = DateTime.now();
                 // Reset times to compare dates only
                 final today = DateTime(now.year, now.month, now.day);
@@ -218,9 +218,9 @@ class _AuditTabState extends State<AuditTab> {
                       ],
                     ),
                   ),
-                  trailing: plannedTs != null
+                  trailing: plannedDate != null
                       ? Text(
-                          DateFormat('dd MMM yy').format(plannedTs.toDate()),
+                          DateFormat('dd MMM yy').format(plannedDate),
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w900,
@@ -300,8 +300,10 @@ class _AuditTabState extends State<AuditTab> {
 
       final modelRef = FirebaseFirestore.instance.collection('turbinemodel').doc(modelId);
       visibleTurbines = allTurbines.where((doc) {
-        final siteRef = doc['site_ref'] as DocumentReference?;
-        final ref = doc['turbinemodel_ref'] as DocumentReference?;
+        final rawSiteRef = doc['site_ref'];
+        final rawModelRef = doc['turbinemodel_ref'];
+        final siteRef = rawSiteRef is DocumentReference ? rawSiteRef : null;
+        final ref = rawModelRef is DocumentReference ? rawModelRef : null;
         return siteRef?.id == selectedSiteId && ref == modelRef;
       }).toList();
       
@@ -378,17 +380,23 @@ class _AuditTabState extends State<AuditTab> {
                       isLoading = false;
 
                       // --- Pre-populate from planData ---
-                      if (planData['state_ref'] is DocumentReference) {
-                        applyStateFilter((planData['state_ref'] as DocumentReference).id, setSheetState);
+                      final planStateRef = planData['state_ref'];
+                      if (planStateRef is DocumentReference) {
+                        applyStateFilter(planStateRef.id, setSheetState);
                       } else if (planData['state'] != null) {
                         final match = allStates.firstWhere((s) => s['state'] == planData['state'], orElse: () => <String, dynamic>{});
-                        if (match.isNotEmpty) applyStateFilter(match['id'] as String, setSheetState);
+                        final matchId = match['id']?.toString();
+                        if (match.isNotEmpty && matchId != null && matchId.isNotEmpty) {
+                          applyStateFilter(matchId, setSheetState);
+                        }
                       }
-                      if (planData['site_ref'] is DocumentReference) {
-                        applySiteFilter((planData['site_ref'] as DocumentReference).id, setSheetState);
+                      final planSiteRef = planData['site_ref'];
+                      if (planSiteRef is DocumentReference) {
+                        applySiteFilter(planSiteRef.id, setSheetState);
                       }
-                      if (planData['turbinemodel_ref'] is DocumentReference) {
-                        applyModelFilter((planData['turbinemodel_ref'] as DocumentReference).id, setSheetState);
+                      final planModelRef = planData['turbinemodel_ref'];
+                      if (planModelRef is DocumentReference) {
+                        applyModelFilter(planModelRef.id, setSheetState);
                       }
                       
                       // Final draft check refresh
