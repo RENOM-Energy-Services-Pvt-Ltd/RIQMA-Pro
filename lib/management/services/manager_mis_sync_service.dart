@@ -316,6 +316,32 @@ class ManagerMisSyncService {
   MisScoringConfig? _cachedScoringConfig;
   DateTime? _scoringConfigFetchedAt;
   Future<MisScoringConfig>? _scoringConfigInFlight;
+  Map<String, bool>? _cachedWorkmanPenaltyMap;
+  DateTime? _workmanPenaltyFetchedAt;
+  Future<Map<String, bool>>? _workmanPenaltyInFlight;
+  int _scoringCacheGeneration = 0;
+
+  /// Latest cached [MisScoringConfig], falling back to official defaults.
+  MisScoringConfig get cachedScoringConfig =>
+      _cachedScoringConfig ?? MisScoringConfig.officialDefault();
+
+  /// Latest cached NC-category workman penalty map (empty until loaded).
+  Map<String, bool> get cachedWorkmanPenaltyMap =>
+      _cachedWorkmanPenaltyMap ?? const <String, bool>{};
+
+  /// Incremented whenever the cached scoring config or workman map refreshes.
+  int get scoringCacheGeneration => _scoringCacheGeneration;
+
+  /// Clears cached scoring config and workman penalty map (intended for tests).
+  void resetCachesForTesting() {
+    _cachedScoringConfig = null;
+    _scoringConfigFetchedAt = null;
+    _scoringConfigInFlight = null;
+    _cachedWorkmanPenaltyMap = null;
+    _workmanPenaltyFetchedAt = null;
+    _workmanPenaltyInFlight = null;
+    _scoringCacheGeneration = 0;
+  }
 
   /// Loads `app_config/sqa_scoring_config` with a 5-minute cache and clean
   /// offline fallback to official defaults.
@@ -345,6 +371,7 @@ class ManagerMisSyncService {
         final cfg = MisScoringConfig.fromMap(doc.data());
         _cachedScoringConfig = cfg;
         _scoringConfigFetchedAt = DateTime.now();
+        _scoringCacheGeneration++;
         return cfg;
       } catch (e) {
         debugPrint('ManagerMisSyncService: sqa_scoring_config load notice: $e');
@@ -372,21 +399,24 @@ class ManagerMisSyncService {
     return 0.1;
   }
 
-  /// Normalizes a raw severity value to `CF`, `MCF`, or `Aobs`.
+  /// Normalizes a raw severity value to `CF`, `MCF`, or `Aobs` (1:1 parity with `riqma-webapp`).
   static String normalizeSeverity(String raw) {
     final norm = raw.trim().toLowerCase();
-    if (norm == 'cf' || norm == 'critical' || norm == 'critical finding') {
-      return 'CF';
-    }
+    if (norm.isEmpty) return 'Aobs';
     if (norm == 'mcf' ||
-        norm == 'major' ||
-        norm == 'moderate critical' ||
-        norm == 'moderate critical finding' ||
-        norm == 'major critical' ||
-        norm == 'major critical finding') {
+        norm.contains('moderate critical') ||
+        norm.contains('major critical') ||
+        norm.contains('major')) {
       return 'MCF';
     }
-    if (norm == 'aobs' || norm == 'minor' || norm == 'observation') {
+    if (norm == 'cf' || norm.contains('critical')) {
+      return 'CF';
+    }
+    if (norm == 'aobs' ||
+        norm == 'a-obs' ||
+        norm == 'obs' ||
+        norm == 'minor' ||
+        norm.contains('observation')) {
       return 'Aobs';
     }
     return 'Aobs';
@@ -428,26 +458,23 @@ class ManagerMisSyncService {
     var okCount = 0;
     var naCount = 0;
 
-    // Anti-inflation grouping by reference_id first, then normalized reference_name
-    final maxOverallByRef = <String, int>{};
-    final maxWorkmanByRef = <String, int>{};
-    var ungroupedOverallPenalty = 0;
-    var ungroupedWorkmanPenalty = 0;
+    // Anti-inflation grouping using CanonicalSchema.resolveReferenceGroups (1:1 parity with `riqma-webapp`)
+    final notOkTasks = <Map<String, dynamic>>[];
 
     for (final entry in auditData.entries) {
       if (entry.value is! Map) continue;
       final task = Map<String, dynamic>.from(entry.value as Map);
-      final status = (task['status'] ?? '').toString().trim().toLowerCase();
+      final rawStatus = task['status'];
 
-      if (status == 'ok') {
+      if (CanonicalSchema.isOkStatus(rawStatus)) {
         okCount++;
         continue;
       }
-      if (status == 'na' || status == 'n/a') {
+      if (CanonicalSchema.isNaStatus(rawStatus)) {
         naCount++;
         continue;
       }
-      if (status != 'not ok') {
+      if (!CanonicalSchema.isGenuineNcTask(task)) {
         continue;
       }
 
@@ -467,66 +494,55 @@ class ManagerMisSyncService {
         aobsCount++;
       }
 
-      final penalty = config.weightForSeverity(sev);
-      final ncCategoryId = CanonicalSchema.readNcCategoryId(task);
-      final ncCategory = CanonicalSchema.readNcCategory(task);
-      final rootCause = CanonicalSchema.readRootCause(task).toLowerCase();
-
-      var isWorkmanPenalty = config.isWorkmanCategory(
-        ncCategory,
-        workmanPenaltyByNcCategory,
-        ncCategoryId: ncCategoryId,
-      );
-      if (!isWorkmanPenalty &&
-          ncCategory.isEmpty &&
-          ncCategoryId.isEmpty &&
-          rootCause.contains('workman')) {
-        isWorkmanPenalty = true;
-      } else if (!isWorkmanPenalty &&
-          !workmanPenaltyByNcCategory.containsKey(ncCategory.toLowerCase()) &&
-          !workmanPenaltyByNcCategory.containsKey(ncCategoryId.toLowerCase()) &&
-          rootCause.contains('workman')) {
-        isWorkmanPenalty = true;
-      }
-      final workmanPenalty = isWorkmanPenalty ? penalty : 0;
-
-      if (config.groupByReference) {
-        final refId = CanonicalSchema.readReferenceId(task).trim();
-        final rawRef =
-            CanonicalSchema.readReferenceName(task).trim().toLowerCase();
-        final normRef = (rawRef.isEmpty ||
-                rawRef == '-' ||
-                rawRef == 'none' ||
-                rawRef == 'n/a' ||
-                rawRef == 'loading...')
-            ? ''
-            : rawRef;
-        final groupKey = refId.isNotEmpty
-            ? 'id:$refId'
-            : (normRef.isNotEmpty ? 'name:$normRef' : 'task_${entry.key}');
-
-        final prevOverall = maxOverallByRef[groupKey] ?? 0;
-        if (penalty > prevOverall) {
-          maxOverallByRef[groupKey] = penalty;
-        }
-        final prevWorkman = maxWorkmanByRef[groupKey] ?? 0;
-        if (workmanPenalty > prevWorkman) {
-          maxWorkmanByRef[groupKey] = workmanPenalty;
-        }
-      } else {
-        ungroupedOverallPenalty += penalty;
-        ungroupedWorkmanPenalty += workmanPenalty;
-      }
+      task['task_key'] = entry.key;
+      notOkTasks.add(task);
     }
 
-    var totalOverallPenalty = ungroupedOverallPenalty;
-    var totalWorkmanPenalty = ungroupedWorkmanPenalty;
+    var totalOverallPenalty = 0;
+    var totalWorkmanPenalty = 0;
+
     if (config.groupByReference) {
-      for (final p in maxOverallByRef.values) {
-        totalOverallPenalty += p;
+      final resolvedGroups = CanonicalSchema.resolveReferenceGroups(notOkTasks);
+      final grouped = <String, List<Map<String, dynamic>>>{};
+      for (var i = 0; i < notOkTasks.length; i++) {
+        final refKey = resolvedGroups[i].groupKey;
+        grouped.putIfAbsent(refKey, () => <Map<String, dynamic>>[]).add(notOkTasks[i]);
       }
-      for (final p in maxWorkmanByRef.values) {
-        totalWorkmanPenalty += p;
+
+      for (final group in grouped.values) {
+        var maxOverall = 0;
+        var maxWorkman = 0;
+        for (final t in group) {
+          final sev = normalizeSeverity(CanonicalSchema.readSeverityRaw(t));
+          final penalty = config.weightForSeverity(sev);
+          final ncCategoryId = CanonicalSchema.readNcCategoryId(t);
+          final ncCategory = CanonicalSchema.readNcCategory(t);
+          final isWorkmanPenalty = config.isWorkmanCategory(
+            ncCategory,
+            workmanPenaltyByNcCategory,
+            ncCategoryId: ncCategoryId,
+          );
+          if (penalty > maxOverall) maxOverall = penalty;
+          if (isWorkmanPenalty && penalty > maxWorkman) maxWorkman = penalty;
+        }
+        totalOverallPenalty += maxOverall;
+        totalWorkmanPenalty += maxWorkman;
+      }
+    } else {
+      for (final t in notOkTasks) {
+        final sev = normalizeSeverity(CanonicalSchema.readSeverityRaw(t));
+        final penalty = config.weightForSeverity(sev);
+        final ncCategoryId = CanonicalSchema.readNcCategoryId(t);
+        final ncCategory = CanonicalSchema.readNcCategory(t);
+        final isWorkmanPenalty = config.isWorkmanCategory(
+          ncCategory,
+          workmanPenaltyByNcCategory,
+          ncCategoryId: ncCategoryId,
+        );
+        totalOverallPenalty += penalty;
+        if (isWorkmanPenalty) {
+          totalWorkmanPenalty += penalty;
+        }
       }
     }
 
@@ -558,43 +574,70 @@ class ManagerMisSyncService {
   /// Fetches NC Category workman-penalty configuration from `audit_configs/nc_categories`.
   Future<Map<String, bool>> loadWorkmanPenaltyMap({
     FirebaseFirestore? firestore,
+    bool forceRefresh = false,
   }) async {
-    final result = <String, bool>{};
-    try {
-      final db = firestore ?? FirebaseFirestore.instance;
-      final doc = await db
-          .collection('audit_configs')
-          .doc('nc_categories')
-          .get()
-          .timeout(const Duration(seconds: 6));
-      final data = doc.data();
-      if (data == null) return result;
-      final items = data['items'];
-      if (items is List) {
-        for (final rawItem in items) {
-          if (rawItem is Map) {
-            final isWorkman = rawItem['is_workman_penalty'] == true;
-            final id = (rawItem['id'] ?? rawItem['nc_category_id'] ?? '')
-                .toString()
-                .trim()
-                .toLowerCase();
-            final name = (rawItem['name'] ?? rawItem['label'] ?? '')
-                .toString()
-                .trim()
-                .toLowerCase();
-            if (id.isNotEmpty) {
-              result[id] = isWorkman;
-            }
-            if (name.isNotEmpty) {
-              result[name] = isWorkman;
+    final now = DateTime.now();
+    if (!forceRefresh &&
+        _cachedWorkmanPenaltyMap != null &&
+        _workmanPenaltyFetchedAt != null &&
+        now.difference(_workmanPenaltyFetchedAt!) < _scoringConfigCacheTtl) {
+      return _cachedWorkmanPenaltyMap!;
+    }
+    if (!forceRefresh && _workmanPenaltyInFlight != null) {
+      return _workmanPenaltyInFlight!;
+    }
+
+    final db = firestore ?? FirebaseFirestore.instance;
+    final future = () async {
+      final result = <String, bool>{};
+      try {
+        final doc = await db
+            .collection('audit_configs')
+            .doc('nc_categories')
+            .get()
+            .timeout(const Duration(seconds: 6));
+        final data = doc.data();
+        if (data != null) {
+          final items = data['items'];
+          if (items is List) {
+            for (final rawItem in items) {
+              if (rawItem is Map) {
+                final isWorkman = rawItem['is_workman_penalty'] == true;
+                final id = (rawItem['id'] ?? rawItem['nc_category_id'] ?? '')
+                    .toString()
+                    .trim()
+                    .toLowerCase();
+                final name = (rawItem['name'] ??
+                        rawItem['label'] ??
+                        rawItem['title'] ??
+                        '')
+                    .toString()
+                    .trim()
+                    .toLowerCase();
+                if (id.isNotEmpty) {
+                  result[id] = isWorkman;
+                }
+                if (name.isNotEmpty) {
+                  result[name] = isWorkman;
+                }
+              }
             }
           }
+          _cachedWorkmanPenaltyMap = result;
+          _workmanPenaltyFetchedAt = DateTime.now();
+          _scoringCacheGeneration++;
+          return result;
         }
+      } catch (e) {
+        debugPrint('ManagerMisSyncService: nc_categories load notice: $e');
       }
-    } catch (e) {
-      debugPrint('ManagerMisSyncService: nc_categories load notice: $e');
-    }
-    return result;
+      return _cachedWorkmanPenaltyMap ?? result;
+    }();
+
+    _workmanPenaltyInFlight = future.whenComplete(() {
+      _workmanPenaltyInFlight = null;
+    });
+    return _workmanPenaltyInFlight!;
   }
 
   /// Loads `audit_configs/root_causes` and returns lowercase IDs/labels whose
@@ -661,7 +704,10 @@ class ManagerMisSyncService {
         forceRefresh: forceRefreshConfig,
         firestore: db,
       ).then((v) => scoringConfig = v),
-      loadWorkmanPenaltyMap(firestore: db).then((v) => workmanMap = v),
+      loadWorkmanPenaltyMap(
+        firestore: db,
+        forceRefresh: forceRefreshConfig,
+      ).then((v) => workmanMap = v),
       _loadRootCauseMaterialSet(firestore: db)
           .then((v) => materialRootCauses = v),
     ]);
@@ -888,17 +934,11 @@ class ManagerMisSyncService {
       final ncCategory = CanonicalSchema.readNcCategory(task);
       final rootCause = CanonicalSchema.readRootCause(task);
 
-      var isWorkman = scoringConfig.isWorkmanCategory(
+      final isWorkman = scoringConfig.isWorkmanCategory(
         ncCategory,
         workmanMap,
         ncCategoryId: ncCategoryId,
       );
-      if (!isWorkman &&
-          !workmanMap.containsKey(ncCategory.toLowerCase()) &&
-          !workmanMap.containsKey(ncCategoryId.toLowerCase()) &&
-          rootCause.toLowerCase().contains('workman')) {
-        isWorkman = true;
-      }
 
       final isMaterialRelated = task['is_material_related'] == true ||
           (rootCauseId.isNotEmpty &&

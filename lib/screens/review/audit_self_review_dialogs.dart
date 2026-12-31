@@ -1361,6 +1361,7 @@ Future<bool?> showAuditSummaryPreviewDialog(
   final score = ManagerMisSyncService.computeScoreSummary(
     auditData: rawAuditData,
     workmanPenaltyByNcCategory: configs.workmanPenaltyByNcCategory,
+    scoringConfig: ManagerMisSyncService.instance.cachedScoringConfig,
   );
   final site = CanonicalSchema.readSiteName(auditDoc);
   final turbine = CanonicalSchema.readTurbineId(auditDoc);

@@ -398,6 +398,8 @@ class AuditSubmissionItem {
     String id,
     Map<String, dynamic> data, {
     Map<String, String> siteToStateFallback = const <String, String>{},
+    Map<String, bool>? workmanPenaltyByNcCategory,
+    MisScoringConfig? scoringConfig,
   }) {
     final rawAuditData = data['audit_data'];
     final auditDataMap = rawAuditData is Map
@@ -465,6 +467,9 @@ class AuditSubmissionItem {
 
     final summary = ManagerMisSyncService.computeScoreSummary(
       auditData: auditDataMap,
+      workmanPenaltyByNcCategory:
+          workmanPenaltyByNcCategory ?? const <String, bool>{},
+      scoringConfig: scoringConfig,
     );
 
     final auditDate = CanonicalSchema.readAuditDate(
@@ -645,35 +650,82 @@ class ManagerAuditService {
     final rootCauses = <RootCauseOption>[];
 
     try {
-      final catSnap = await db
-          .collection('nc_categories')
+      final cfgDoc = await db
+          .collection('audit_configs')
+          .doc('nc_categories')
           .get()
           .timeout(const Duration(seconds: 8));
-      for (final doc in catSnap.docs) {
-        final d = doc.data();
-        final name = CanonicalSchema.firstNonEmpty([
-          d['name'],
-          d['label'],
-          d['nc_category'],
-        ], ignorePlaceholder: false);
-        if (name.isEmpty) continue;
-        final isPenalty = d['is_workman_penalty'] == true ||
-            d['workman_penalty'] == true ||
-            d['affects_workman'] == true ||
-            d['deduct_workman'] == true;
-        final orderVal = d['order'] ?? d['sort_order'] ?? 999;
-        final order = orderVal is num
-            ? orderVal.toInt()
-            : int.tryParse(orderVal.toString()) ?? 999;
-        ncCategories.add(
-          NcCategoryOption(
-            id: doc.id,
-            name: name,
-            isWorkmanPenalty: isPenalty,
-            order: order,
-          ),
-        );
-        CanonicalSchema.registerMasterLabel('nc_category', doc.id, name);
+      final items = cfgDoc.data()?['items'];
+      if (items is List) {
+        for (var i = 0; i < items.length; i++) {
+          final raw = items[i];
+          if (raw is! Map) continue;
+          final d = Map<String, dynamic>.from(raw);
+          final name = CanonicalSchema.firstNonEmpty([
+            d['name'],
+            d['label'],
+            d['title'],
+            d['nc_category'],
+          ], ignorePlaceholder: false);
+          if (name.isEmpty) continue;
+          final id = CanonicalSchema.firstNonEmpty([
+            d['id'],
+            d['nc_category_id'],
+          ], ignorePlaceholder: false);
+          final isPenalty = d['is_workman_penalty'] == true ||
+              d['workman_penalty'] == true ||
+              d['affects_workman'] == true ||
+              d['affects_workman_score'] == true ||
+              d['deduct_workman'] == true;
+          final orderVal = d['order'] ?? d['sort_order'] ?? i;
+          final order = orderVal is num
+              ? orderVal.toInt()
+              : int.tryParse(orderVal.toString()) ?? i;
+          ncCategories.add(
+            NcCategoryOption(
+              id: id,
+              name: name,
+              isWorkmanPenalty: isPenalty,
+              order: order,
+            ),
+          );
+          if (id.isNotEmpty) {
+            CanonicalSchema.registerMasterLabel('nc_category', id, name);
+          }
+        }
+      }
+      if (ncCategories.isEmpty) {
+        final catSnap = await db
+            .collection('nc_categories')
+            .get()
+            .timeout(const Duration(seconds: 8));
+        for (final doc in catSnap.docs) {
+          final d = doc.data();
+          final name = CanonicalSchema.firstNonEmpty([
+            d['name'],
+            d['label'],
+            d['nc_category'],
+          ], ignorePlaceholder: false);
+          if (name.isEmpty) continue;
+          final isPenalty = d['is_workman_penalty'] == true ||
+              d['workman_penalty'] == true ||
+              d['affects_workman'] == true ||
+              d['affects_workman_score'] == true ||
+              d['deduct_workman'] == true;
+          final orderVal = d['order'] ?? d['sort_order'] ?? 999;
+          final order = orderVal is num
+              ? orderVal.toInt()
+              : int.tryParse(orderVal.toString()) ?? 999;
+          ncCategories.add(
+            NcCategoryOption(
+              id: doc.id,
+              name: name,
+              isWorkmanPenalty: isPenalty,
+              order: order,
+            ),
+          );
+          CanonicalSchema.registerMasterLabel('nc_category', doc.id, name);
+        }
       }
       ncCategories.sort((a, b) {
         final ordCmp = a.order.compareTo(b.order);
@@ -905,7 +957,11 @@ class ManagerAuditService {
   }
 
   Future<void> _ensureLookupsLoaded() async {
-    await CanonicalSchema.preloadMasterLookups();
+    await Future.wait([
+      CanonicalSchema.preloadMasterLookups(),
+      ManagerMisSyncService.instance.loadScoringConfig(),
+      ManagerMisSyncService.instance.loadWorkmanPenaltyMap(),
+    ]);
     if (_siteToStateFallback.isNotEmpty) return;
     try {
       final snap = await FirebaseFirestore.instance
@@ -1010,6 +1066,7 @@ class ManagerAuditService {
     final parsedById = <String, AuditSubmissionItem>{};
     var initialized = false;
     var lastLookupGen = -1;
+    var lastScoringGen = -1;
 
     bool matchesScope(AuditSubmissionItem item) {
       if (!hasStateFilter) return true;
@@ -1022,9 +1079,16 @@ class ManagerAuditService {
         .asyncMap((snapshot) async {
       await _ensureLookupsLoaded();
       final currentLookupGen = CanonicalSchema.masterLookupsGeneration;
+      final currentScoringGen =
+          ManagerMisSyncService.instance.scoringCacheGeneration;
+      final activeScoringConfig =
+          ManagerMisSyncService.instance.cachedScoringConfig;
+      final activeWorkmanMap =
+          ManagerMisSyncService.instance.cachedWorkmanPenaltyMap;
 
       if (!initialized ||
           lastLookupGen != currentLookupGen ||
+          lastScoringGen != currentScoringGen ||
           snapshot.docChanges.isEmpty) {
         parsedById.clear();
         for (final doc in snapshot.docs) {
@@ -1033,6 +1097,8 @@ class ManagerAuditService {
               doc.id,
               doc.data(),
               siteToStateFallback: _siteToStateFallback,
+              workmanPenaltyByNcCategory: activeWorkmanMap,
+              scoringConfig: activeScoringConfig,
             );
             if (matchesScope(item)) {
               parsedById[doc.id] = item;
@@ -1045,6 +1111,7 @@ class ManagerAuditService {
         }
         initialized = true;
         lastLookupGen = currentLookupGen;
+        lastScoringGen = currentScoringGen;
       } else {
         for (final change in snapshot.docChanges) {
           final docId = change.doc.id;
@@ -1060,6 +1127,8 @@ class ManagerAuditService {
                   docId,
                   data,
                   siteToStateFallback: _siteToStateFallback,
+                  workmanPenaltyByNcCategory: activeWorkmanMap,
+                  scoringConfig: activeScoringConfig,
                 );
                 if (matchesScope(item)) {
                   parsedById[docId] = item;

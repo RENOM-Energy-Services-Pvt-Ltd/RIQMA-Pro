@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:riqma_pro/management/services/manager_audit_service.dart';
 import 'package:riqma_pro/management/services/manager_mis_sync_service.dart';
 import 'package:riqma_pro/management/services/manager_planning_service.dart';
+import 'package:riqma_pro/utils/canonical_schema.dart';
 
 void main() {
   group('ManagerMisSyncService.getAssessmentScore', () {
@@ -75,6 +76,157 @@ void main() {
       expect(summary.okCount, 1);
       expect(summary.naCount, 1);
       expect(summary.totalTasks, 5);
+    });
+
+    test('merges main NC with reference_id and custom NC with same reference_name', () {
+      CanonicalSchema.clearMasterCacheForTesting();
+      CanonicalSchema.registerMasterLabel('reference', 'ref_01', 'Bolt Torque Spec');
+
+      final auditData = <String, dynamic>{
+        'main_task': <String, dynamic>{
+          'status': 'Not OK',
+          'severity': 'MCF',
+          'reference_id': 'ref_01',
+          'reference_name': 'Bolt Torque Spec',
+          'nc_category': 'Material',
+        },
+        // Custom NC omitting reference_id with extra spacing/case difference
+        'custom_task': <String, dynamic>{
+          'status': 'Not OK',
+          'severity': 'Aobs',
+          'reference_name': '  bolt   torque\u00A0spec ',
+          'nc_category': 'Material',
+        },
+      };
+
+      final summary = ManagerMisSyncService.computeScoreSummary(
+        auditData: auditData,
+      );
+
+      // Must merge into 1 group: max(2, 1) = 2 -> 15.0 - 1.0 = 14.0 (NOT 13.5)
+      expect(summary.totalOverallPenalty, 2);
+      expect(summary.overallScore, 14.0);
+    });
+
+    test('merges reference name stored inside reference_id and normalizes duplicate IDs', () {
+      CanonicalSchema.clearMasterCacheForTesting();
+      CanonicalSchema.registerMasterLabel('reference', 'ref_canonical', 'Earthing SOP');
+
+      final auditData = <String, dynamic>{
+        't1': <String, dynamic>{
+          'status': 'Not OK',
+          'severity': 'CF',
+          'reference_id': 'ref_canonical',
+          'reference_name': 'Earthing SOP',
+        },
+        't2': <String, dynamic>{
+          'status': 'Not OK',
+          'severity': 'Aobs',
+          'reference_id': 'Earthing SOP',
+        },
+        't3': <String, dynamic>{
+          'status': 'Not OK',
+          'severity': 'Aobs',
+          'refId': 'ref_dup_legacy',
+          'reference_of_task': 'earthing sop',
+        },
+      };
+
+      final summary = ManagerMisSyncService.computeScoreSummary(
+        auditData: auditData,
+      );
+
+      expect(summary.totalOverallPenalty, 3);
+      expect(summary.overallScore, 13.5);
+    });
+
+    test('does not merge placeholder references together', () {
+      CanonicalSchema.clearMasterCacheForTesting();
+
+      final auditData = <String, dynamic>{
+        't1': <String, dynamic>{
+          'status': 'Not OK',
+          'severity': 'Aobs',
+          'reference_name': 'NA',
+        },
+        't2': <String, dynamic>{
+          'status': 'Not OK',
+          'severity': 'Aobs',
+          'reference_name': 'Unassigned Reference',
+        },
+        't3': <String, dynamic>{
+          'status': 'Not OK',
+          'severity': 'Aobs',
+          'reference_name': 'null',
+        },
+      };
+
+      final summary = ManagerMisSyncService.computeScoreSummary(
+        auditData: auditData,
+      );
+
+      expect(summary.totalOverallPenalty, 3);
+      expect(summary.overallScore, 13.5);
+    });
+
+    test('does not fall back to root_cause text for workman penalty', () {
+      final auditData = <String, dynamic>{
+        't1': <String, dynamic>{
+          'status': 'Not OK',
+          'severity': 'Aobs',
+          'nc_category': 'Design Issue',
+          'root_cause': 'Workmanship gap',
+        },
+      };
+
+      final summary = ManagerMisSyncService.computeScoreSummary(
+        auditData: auditData,
+        workmanPenaltyByNcCategory: const <String, bool>{
+          'service': true,
+        },
+      );
+
+      expect(summary.totalOverallPenalty, 1);
+      expect(summary.overallScore, 14.5);
+      expect(summary.totalWorkmanPenalty, 0);
+      expect(summary.workmanScore, 15.0);
+    });
+
+    test('normalizes webapp severity aliases consistently', () {
+      expect(ManagerMisSyncService.normalizeSeverity('A-obs'), 'Aobs');
+      expect(ManagerMisSyncService.normalizeSeverity('obs'), 'Aobs');
+      expect(
+        ManagerMisSyncService.normalizeSeverity('Moderate Critical Finding'),
+        'MCF',
+      );
+      expect(ManagerMisSyncService.normalizeSeverity('Major NC'), 'MCF');
+      expect(ManagerMisSyncService.normalizeSeverity('Critical Issue'), 'CF');
+    });
+
+    test('AuditSubmissionItem.fromMap respects passed scoringConfig and workman map', () {
+      CanonicalSchema.clearMasterCacheForTesting();
+      final item = AuditSubmissionItem.fromMap(
+        'aud_cfg',
+        <String, dynamic>{
+          'status': 'approved',
+          'audit_data': <String, dynamic>{
+            't1': <String, dynamic>{
+              'status': 'Not OK',
+              'severity': 'Aobs',
+              'nc_category': 'Custom Penalty Cat',
+            },
+          },
+        },
+        workmanPenaltyByNcCategory: const <String, bool>{
+          'custom penalty cat': true,
+        },
+        scoringConfig: const MisScoringConfig(aobsWeight: 2),
+      );
+
+      expect(item.scoreSummary.totalOverallPenalty, 2);
+      expect(item.scoreSummary.overallScore, 14.0);
+      expect(item.scoreSummary.totalWorkmanPenalty, 2);
+      expect(item.scoreSummary.workmanScore, 14.0);
     });
   });
 

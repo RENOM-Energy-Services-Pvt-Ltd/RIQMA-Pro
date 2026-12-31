@@ -87,9 +87,13 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
       <String, ({bool isMarked, String isNote, String isMarkedBy})>{};
   final Set<String> _togglingIsKeys = <String>{};
 
-  // Master dropdown catalogs
+  // Master dropdown catalogs & live scoring config
   List<NcCategoryOption> _ncCategories = const <NcCategoryOption>[];
   List<RootCauseOption> _rootCauses = const <RootCauseOption>[];
+  MisScoringConfig _scoringConfig =
+      ManagerMisSyncService.instance.cachedScoringConfig;
+  Map<String, bool> _workmanPenaltyMap =
+      ManagerMisSyncService.instance.cachedWorkmanPenaltyMap;
 
   // Inline editable state per task key
   final Map<String, ManagerTaskEdit> _taskEdits = <String, ManagerTaskEdit>{};
@@ -170,13 +174,26 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
   }
 
   Future<void> _loadMasterOptions() async {
-    final options = await ManagerAuditService.instance.loadMasterReviewOptions(
-      firestore: widget.firestoreOverride,
-    );
+    final results = await Future.wait<Object>([
+      ManagerAuditService.instance.loadMasterReviewOptions(
+        firestore: widget.firestoreOverride,
+      ),
+      ManagerMisSyncService.instance.loadScoringConfig(
+        firestore: widget.firestoreOverride,
+      ),
+      ManagerMisSyncService.instance.loadWorkmanPenaltyMap(
+        firestore: widget.firestoreOverride,
+      ),
+    ]);
     if (mounted) {
+      final options = results[0] as MasterReviewOptions;
+      final cfg = results[1] as MisScoringConfig;
+      final wMap = results[2] as Map<String, bool>;
       setState(() {
         _ncCategories = options.ncCategories;
         _rootCauses = options.rootCauses;
+        _scoringConfig = cfg;
+        _workmanPenaltyMap = wMap;
       });
     }
   }
@@ -270,6 +287,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     }
 
     final workmanMap = <String, bool>{
+      ..._workmanPenaltyMap,
       for (final cat in _ncCategories) ...{
         if (cat.id.isNotEmpty) cat.id.toLowerCase(): cat.isWorkmanPenalty,
         if (cat.name.isNotEmpty) cat.name.toLowerCase(): cat.isWorkmanPenalty,
@@ -279,6 +297,7 @@ class _ManagerAuditReviewScreenState extends State<ManagerAuditReviewScreen> {
     return ManagerMisSyncService.computeScoreSummary(
       auditData: auditDataCopy,
       workmanPenaltyByNcCategory: workmanMap,
+      scoringConfig: _scoringConfig,
     );
   }
 

@@ -110,6 +110,7 @@ class CanonicalSchema {
   static final Map<String, String> _mainCategoryIdToName = <String, String>{};
   static final Map<String, String> _subCategoryIdToName = <String, String>{};
   static final Map<String, String> _referenceIdToName = <String, String>{};
+  static final Map<String, String> _referenceNameNormToId = <String, String>{};
   static final Map<String, String> _ncCategoryIdToName = <String, String>{};
   static final Map<String, String> _rootCauseIdToName = <String, String>{};
   static final Map<String, String> _materialStatusIdToName = <String, String>{};
@@ -316,6 +317,15 @@ class CanonicalSchema {
         _referenceIdToName,
         const ['name', 'reference_name', 'ref_name'],
       );
+      if (forceRefresh) {
+        _referenceNameNormToId.clear();
+      }
+      for (final entry in _referenceIdToName.entries) {
+        final norm = normalizeReferenceLabel(entry.value);
+        if (norm.isNotEmpty) {
+          _referenceNameNormToId.putIfAbsent(norm, () => entry.key);
+        }
+      }
 
       void populateConfigItems(
         DocumentSnapshot<Map<String, dynamic>>? doc,
@@ -429,6 +439,10 @@ class CanonicalSchema {
       case 'references':
       case 'reference_id':
         target = _referenceIdToName;
+        final normRef = normalizeReferenceLabel(cleanLabel);
+        if (normRef.isNotEmpty) {
+          _referenceNameNormToId.putIfAbsent(normRef, () => cleanId);
+        }
         break;
       case 'nc_category':
       case 'nc_categories':
@@ -463,6 +477,7 @@ class CanonicalSchema {
     _mainCategoryIdToName.clear();
     _subCategoryIdToName.clear();
     _referenceIdToName.clear();
+    _referenceNameNormToId.clear();
     _ncCategoryIdToName.clear();
     _rootCauseIdToName.clear();
     _materialStatusIdToName.clear();
@@ -681,12 +696,117 @@ class CanonicalSchema {
         map['task_ref'],
       ]);
 
-  static String readReferenceId(Map<dynamic, dynamic> map) => _extractId([
-        map[referenceId],
-        map['referenceId'],
-        map['reference_ref'],
-        map['ref_id'],
-      ]);
+  static const Set<String> _referencePlaceholders = <String>{
+    '-',
+    'none',
+    'null',
+    'n/a',
+    'na',
+    'loading...',
+    'uncategorized',
+    'unassigned reference',
+    'unknown',
+  };
+
+  /// Normalizes a reference label for reliable comparison and grouping.
+  /// Collapses repeated whitespace/NBSP, trims, lowercases, and clears placeholders.
+  static String normalizeReferenceLabel(String? raw) {
+    if (raw == null) return '';
+    final normalized = raw
+        .replaceAll(RegExp(r'[\s\u00A0]+'), ' ')
+        .trim()
+        .toLowerCase();
+    if (normalized.isEmpty || _referencePlaceholders.contains(normalized)) {
+      return '';
+    }
+    return normalized;
+  }
+
+  static String _cleanReferenceDisplay(String? raw) {
+    if (raw == null) return '';
+    final cleaned = raw.replaceAll(RegExp(r'[\s\u00A0]+'), ' ').trim();
+    if (normalizeReferenceLabel(cleaned).isEmpty) return '';
+    return cleaned;
+  }
+
+  static String _cleanReferenceIdToken(dynamic raw) {
+    if (raw == null) return '';
+    if (raw is DocumentReference) {
+      final docId = raw.id.trim();
+      return normalizeReferenceLabel(docId).isEmpty ? '' : docId;
+    }
+    var s = raw.toString().trim();
+    if (s.isEmpty || normalizeReferenceLabel(s).isEmpty) return '';
+    if (s.contains('/')) {
+      s = s.split('/').last.trim();
+      if (s.isEmpty || normalizeReferenceLabel(s).isEmpty) return '';
+    }
+    return s;
+  }
+
+  static String _readRawReferenceName(Map<dynamic, dynamic> map) {
+    final candidates = <dynamic>[
+      map[referenceName],
+      map['referenceName'],
+      map['ref_name'],
+      map['refName'],
+      map['referenceoftask'],
+      map['reference_of_task'],
+      map['reference'],
+      map['ref'],
+    ];
+    for (final v in candidates) {
+      if (v == null) continue;
+      final cleaned = _cleanReferenceDisplay(v.toString());
+      if (cleaned.isNotEmpty) return cleaned;
+    }
+    return '';
+  }
+
+  static String readReferenceId(Map<dynamic, dynamic> map) {
+    final candidates = <dynamic>[
+      map[referenceId],
+      map['referenceId'],
+      map['ref_id'],
+      map['refId'],
+      map['reference_ref'],
+      map['referenceRef'],
+    ];
+    var rawId = '';
+    for (final v in candidates) {
+      final cleaned = _cleanReferenceIdToken(v);
+      if (cleaned.isNotEmpty) {
+        rawId = cleaned;
+        break;
+      }
+    }
+
+    if (rawId.isNotEmpty) {
+      if (_referenceIdToName.containsKey(rawId)) return rawId;
+      final idAsNormName = normalizeReferenceLabel(rawId);
+      if (idAsNormName.isNotEmpty) {
+        final byIdAsName = _referenceNameNormToId[idAsNormName];
+        if (byIdAsName != null && byIdAsName.isNotEmpty) {
+          return byIdAsName;
+        }
+      }
+      final rawName = _readRawReferenceName(map);
+      if (rawName.isNotEmpty) {
+        final byName =
+            _referenceNameNormToId[normalizeReferenceLabel(rawName)];
+        if (byName != null && byName.isNotEmpty) {
+          return byName;
+        }
+      }
+      return rawId;
+    }
+
+    final rawName = _readRawReferenceName(map);
+    if (rawName.isNotEmpty) {
+      return _referenceNameNormToId[normalizeReferenceLabel(rawName)] ?? '';
+    }
+    return '';
+  }
 
   static String readNcCategoryId(Map<dynamic, dynamic> map) => _extractId([
         map[ncCategoryId],
@@ -835,17 +955,108 @@ class CanonicalSchema {
   static String readReferenceName(Map<dynamic, dynamic> map) {
     final id = readReferenceId(map);
     if (id.isNotEmpty) {
-      final cached = _referenceIdToName[id];
-      if (cached != null && cached.isNotEmpty) return cached;
+      final cached = _cleanReferenceDisplay(_referenceIdToName[id]);
+      if (cached.isNotEmpty) return cached;
     }
-    final explicit = firstNonEmpty([
-      map[referenceName],
-      map['ref_name'],
-      map['referenceoftask'],
-      map['reference'],
-    ]);
-    if (explicit.isEmpty) return '';
-    return _referenceIdToName[explicit] ?? explicit;
+    return _readRawReferenceName(map);
+  }
+
+  /// Resolves a unified `(groupKey, refId, displayName)` tuple for every task
+  /// in [tasks] so Main Checklist NCs and Custom NCs referencing the same
+  /// reference always merge into a single group (1:1 parity with `riqma-webapp`).
+  static List<({String groupKey, String refId, String displayName})>
+      resolveReferenceGroups(Iterable<Map<String, dynamic>> tasks) {
+    final taskList = tasks.toList(growable: false);
+    if (taskList.isEmpty) {
+      return const <({String groupKey, String refId, String displayName})>[];
+    }
+
+    final batchIdToName = <String, String>{};
+    final batchNormNameToId = <String, String>{};
+
+    // Pass 1a: prefer true ID -> name pairs (known master IDs or ID != name)
+    for (final task in taskList) {
+      final rawId = readReferenceId(task);
+      final rawName = readReferenceName(task);
+      final normName = normalizeReferenceLabel(rawName);
+      if (rawId.isNotEmpty &&
+          normName.isNotEmpty &&
+          (_referenceIdToName.containsKey(rawId) ||
+              normalizeReferenceLabel(rawId) != normName)) {
+        batchIdToName.putIfAbsent(rawId, () => rawName);
+        batchNormNameToId.putIfAbsent(normName, () => rawId);
+      }
+    }
+
+    // Pass 1b: fallback for tasks where only name-as-ID existed
+    for (final task in taskList) {
+      final rawId = readReferenceId(task);
+      final rawName = readReferenceName(task);
+      final normName = normalizeReferenceLabel(rawName);
+      if (rawId.isNotEmpty && normName.isNotEmpty) {
+        batchIdToName.putIfAbsent(rawId, () => rawName);
+        batchNormNameToId.putIfAbsent(normName, () => rawId);
+      }
+    }
+
+    // Pass 2: assign unified canonical groupKey, refId, and displayName
+    final resolved = <({String groupKey, String refId, String displayName})>[];
+    for (final task in taskList) {
+      final id = readReferenceId(task);
+      var name = readReferenceName(task);
+      if (name.isEmpty && id.isNotEmpty) {
+        name = batchIdToName[id] ?? '';
+      }
+
+      final normName = normalizeReferenceLabel(name);
+      final normIdAsName = normalizeReferenceLabel(id);
+
+      final String canonicalId;
+      if (normName.isNotEmpty) {
+        canonicalId = _referenceNameNormToId[normName] ??
+            batchNormNameToId[normName] ??
+            id;
+      } else if (normIdAsName.isNotEmpty) {
+        canonicalId = _referenceNameNormToId[normIdAsName] ??
+            batchNormNameToId[normIdAsName] ??
+            id;
+      } else {
+        canonicalId = '';
+      }
+
+      final masterDisplay = canonicalId.isNotEmpty
+          ? _cleanReferenceDisplay(_referenceIdToName[canonicalId])
+          : '';
+      final batchDisplay = canonicalId.isNotEmpty
+          ? _cleanReferenceDisplay(batchIdToName[canonicalId])
+          : '';
+      final displayName = masterDisplay.isNotEmpty
+          ? masterDisplay
+          : (batchDisplay.isNotEmpty ? batchDisplay : name);
+
+      final String groupKey;
+      if (canonicalId.isNotEmpty) {
+        groupKey = 'id:$canonicalId';
+      } else if (normName.isNotEmpty) {
+        groupKey = 'name:$normName';
+      } else {
+        final taskKey = firstNonEmpty([
+          task['task_key'],
+          readTaskId(task),
+          task['id'],
+          readCheckpoint(task),
+        ], ignorePlaceholder: false).trim();
+        groupKey = taskKey.isNotEmpty ? 'task:$taskKey' : '-';
+      }
+
+      resolved.add((
+        groupKey: groupKey,
+        refId: canonicalId,
+        displayName: displayName,
+      ));
+    }
+
+    return resolved;
   }
 
   static String readNcCategory(Map<dynamic, dynamic> map) {

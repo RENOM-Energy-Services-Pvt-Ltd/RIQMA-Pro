@@ -105,14 +105,23 @@ class AuditSelfReviewConfigs {
   Map<String, bool> get workmanPenaltyByNcCategory {
     final map = <String, bool>{};
     for (final c in ncCategories) {
-      final label = (c['name'] ?? c['label'] ?? '').toString().trim();
-      if (label.isEmpty) continue;
-      final affects = c['affects_workman_score'];
-      final isWorkman = c['is_workman'];
-      if (affects is bool) {
-        map[label] = affects;
-      } else if (isWorkman is bool) {
-        map[label] = isWorkman;
+      final id = (c['id'] ?? c['nc_category_id'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      final label = (c['name'] ?? c['label'] ?? c['title'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      if (id.isEmpty && label.isEmpty) continue;
+      final isPenalty = c['is_workman_penalty'] is bool
+          ? c['is_workman_penalty'] as bool
+          : (c['affects_workman_score'] is bool
+              ? c['affects_workman_score'] as bool
+              : (c['is_workman'] is bool ? c['is_workman'] as bool : null));
+      if (isPenalty != null) {
+        if (id.isNotEmpty) map[id] = isPenalty;
+        if (label.isNotEmpty) map[label] = isPenalty;
       }
     }
     return map;

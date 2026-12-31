@@ -57,6 +57,7 @@ class OmsNcFeedSnapshot {
       auditDocs: filteredAudits,
       ncItems: filteredItems,
       workmanPenaltyByNcCategory: workmanPenaltyMap,
+      scoringConfig: ManagerMisSyncService.instance.cachedScoringConfig,
     );
   }
 
@@ -373,8 +374,11 @@ class OmsNcRepository {
         _cachedWorkmanPenaltyMap!.isNotEmpty) {
       return _cachedWorkmanPenaltyMap!;
     }
-    _cachedWorkmanPenaltyMap =
-        await ManagerMisSyncService.instance.loadWorkmanPenaltyMap();
+    final results = await Future.wait<Object>([
+      ManagerMisSyncService.instance.loadWorkmanPenaltyMap(),
+      ManagerMisSyncService.instance.loadScoringConfig(),
+    ]);
+    _cachedWorkmanPenaltyMap = results[0] as Map<String, bool>;
     return _cachedWorkmanPenaltyMap!;
   }
 

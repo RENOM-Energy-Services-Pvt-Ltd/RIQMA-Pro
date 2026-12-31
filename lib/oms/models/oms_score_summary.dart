@@ -112,10 +112,10 @@ class OmsScoreSummary {
   double get closureRatePct =>
       totalNcs > 0 ? (closedNcs / totalNcs) * 100.0 : 100.0;
 
-  static double _readDouble(dynamic val) {
+  static double? _readNullableDouble(dynamic val) {
     if (val is num) return val.toDouble();
-    if (val is String) return double.tryParse(val.trim()) ?? 0.0;
-    return 0.0;
+    if (val is String) return double.tryParse(val.trim());
+    return null;
   }
 
   /// Computes a full [OmsScoreSummary] from scoped approved audit docs and NC items.
@@ -123,6 +123,7 @@ class OmsScoreSummary {
     required List<Map<String, dynamic>> auditDocs,
     required List<OmsNcItem> ncItems,
     Map<String, bool> workmanPenaltyByNcCategory = const <String, bool>{},
+    MisScoringConfig? scoringConfig,
   }) {
     var overallScoreSum = 0.0;
     var overallScoreCount = 0;
@@ -148,17 +149,30 @@ class OmsScoreSummary {
         doc['site'],
       ]);
 
-      var oScore = _readDouble(doc['overall_score']);
-      var wScore = _readDouble(doc['workman_score']);
-      var oComp = _readDouble(
-        doc['overall_compliance'] ?? doc['overall_compliance_pct'],
-      );
-      var wComp = _readDouble(
-        doc['workman_compliance'] ?? doc['workman_compliance_pct'],
-      );
+      var oScore = _readNullableDouble(doc['overall_score']) ?? 0.0;
+      var wScore = _readNullableDouble(doc['workman_score']) ?? 0.0;
+      var oComp = _readNullableDouble(
+            doc['overall_compliance'] ?? doc['overall_compliance_pct'],
+          ) ??
+          0.0;
+      var wComp = _readNullableDouble(
+            doc['workman_compliance'] ?? doc['workman_compliance_pct'],
+          ) ??
+          0.0;
+
+      final missingOverall = _readNullableDouble(doc['overall_score']) == null;
+      final missingWorkman = _readNullableDouble(doc['workman_score']) == null;
+      final missingOComp = _readNullableDouble(
+            doc['overall_compliance'] ?? doc['overall_compliance_pct'],
+          ) ==
+          null;
+      final missingWComp = _readNullableDouble(
+            doc['workman_compliance'] ?? doc['workman_compliance_pct'],
+          ) ==
+          null;
 
       // Compute dynamically from `audit_data` whenever cached top-level score fields are missing
-      if (oScore <= 0 || oComp <= 0 || wScore <= 0) {
+      if (missingOverall || missingWorkman || missingOComp || missingWComp) {
         final rawAuditData = doc['audit_data'];
         final auditDataMap = rawAuditData is Map
             ? Map<String, dynamic>.from(rawAuditData)
@@ -167,11 +181,12 @@ class OmsScoreSummary {
           final computed = ManagerMisSyncService.computeScoreSummary(
             auditData: auditDataMap,
             workmanPenaltyByNcCategory: workmanPenaltyByNcCategory,
+            scoringConfig: scoringConfig,
           );
-          if (oScore <= 0) oScore = computed.overallScore;
-          if (wScore <= 0) wScore = computed.workmanScore;
-          if (oComp <= 0) oComp = computed.overallCompliance;
-          if (wComp <= 0) wComp = computed.workmanCompliance;
+          if (missingOverall) oScore = computed.overallScore;
+          if (missingWorkman) wScore = computed.workmanScore;
+          if (missingOComp) oComp = computed.overallCompliance;
+          if (missingWComp) wComp = computed.workmanCompliance;
         }
       }
 
